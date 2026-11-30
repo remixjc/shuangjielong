@@ -1,0 +1,428 @@
+import * as THREE from 'three'
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+
+const softBox = new RoundedBoxGeometry(1, 1, 1, 2, .13)
+if (!softBox.index) {
+  const indices = Uint16Array.from({ length: softBox.getAttribute('position').count }, (_, i) => i)
+  softBox.setIndex(new THREE.BufferAttribute(indices, 1))
+}
+const oval = new THREE.SphereGeometry(.5, 16, 12)
+const ramp = new THREE.DataTexture(new Uint8Array([24, 75, 148, 231]), 4, 1, THREE.RedFormat)
+ramp.minFilter = ramp.magFilter = THREE.NearestFilter
+ramp.needsUpdate = true
+const ink = new THREE.MeshBasicMaterial({ color: 0x111420, side: THREE.BackSide })
+
+const wardrobes = {
+  player: { jacket: 0x268f8c, lining: 0x19454b, accent: 0x96f2d7, pants: 0x344051, boots: 0x202c37, skin: 0xd99570, hair: 0x66768e, shine: 0xb5c5d9, iris: 0x217469, arms: 'bare', build: 1, size: 1 },
+  raider: { jacket: 0x94334e, lining: 0x4e263a, accent: 0xd98689, pants: 0x382e40, boots: 0x282334, skin: 0xad6951, hair: 0x282332, shine: 0x624655, iris: 0x7e3a38, arms: 'rolled', build: .96, size: 1 },
+  striker: { jacket: 0x644ba1, lining: 0x403061, accent: 0xbda9f4, pants: 0x313043, boots: 0x25243e, skin: 0xe3a388, hair: 0x332d49, shine: 0x6d5387, iris: 0x653b81, arms: 'sleeves', build: .86, size: .96 },
+  bruiser: { jacket: 0xa6603d, lining: 0x704535, accent: 0xe9a46a, pants: 0x473e4a, boots: 0x35292d, skin: 0xaa6749, hair: 0x332724, shine: 0x653d38, iris: 0x733e29, arms: 'bare', build: 1.23, size: 1.1 },
+  boss: { jacket: 0x642839, lining: 0x38232e, accent: 0xd99555, pants: 0x312b39, boots: 0x281e29, skin: 0xcd8b70, hair: 0x594f5d, shine: 0xcac2cd, iris: 0x763d40, arms: 'sleeves', build: 1.14, size: 1.24 }
+}
+
+const signedPow = (x, p) => Math.sign(x) * Math.abs(x) ** p
+
+// Each section describes the width and depth of a horizontal slice, from the bottom up.
+function loft(sections, exponent = .95, segments = 16) {
+  const positions = []
+  const triangles = []
+  sections.forEach(([y, width, front, back, offset = 0], ring) => {
+    for (let i = 0; i < segments; i++) {
+      const a = i / segments * Math.PI * 2
+      const frontness = signedPow(Math.cos(a), exponent)
+      positions.push(
+        width * signedPow(Math.sin(a), exponent),
+        y,
+        offset + frontness * (frontness >= 0 ? front : back)
+      )
+      if (ring === 0) continue
+      const previous = (ring - 1) * segments
+      const current = ring * segments
+      const next = (i + 1) % segments
+      triangles.push(previous + i, previous + next, current + i, current + i, previous + next, current + next)
+    }
+  })
+  for (let i = 1; i < segments - 1; i++) {
+    const last = (sections.length - 1) * segments
+    triangles.push(0, i + 1, i, last, last + i, last + i + 1)
+  }
+  return meshGeometry(positions, triangles)
+}
+
+function meshGeometry(positions, triangles) {
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geometry.setIndex(triangles)
+  geometry.computeVertexNormals()
+  return geometry
+}
+
+const vestSections = [
+  [.01,.29,.17,.17], [.15,.31,.205,.186], [.36,.305,.195,.176],
+  [.52,.36,.226,.192], [.68,.436,.235,.219], [.79,.414,.198,.19],
+  [.86,.29,.164,.15], [.89,.153,.122,.116]
+]
+const torsoCurve = .82
+const vest = loft(vestSections, torsoCurve)
+
+function vestDepth(x, y) {
+  const upper = vestSections.findIndex(([height]) => height >= y)
+  const [low, high] = [vestSections[upper - 1], vestSections[upper]]
+  const t = (y - low[0]) / (high[0] - low[0])
+  const width = THREE.MathUtils.lerp(low[1], high[1], t)
+  const front = THREE.MathUtils.lerp(low[2], high[2], t)
+  return front * (1 - (Math.abs(x) / width) ** (2 / torsoCurve)) ** (torsoCurve / 2)
+}
+
+function linedOpening() {
+  const rows = [[.097,.081], [.15,.088], [.36,.107], [.52,.137], [.68,.181], [.79,.17], [.851,.107]]
+  const vertices = []
+  const triangles = []
+  rows.forEach(([y, halfWidth], row) => {
+    for (let i = 0; i <= 8; i++) {
+      const x = (i / 4 - 1) * halfWidth + .013
+      vertices.push(x, y, vestDepth(x, y) + .008)
+      if (i && row) {
+        const k = row * 9 + i
+        triangles.push(k - 10, k - 9, k - 1, k - 1, k - 9, k)
+      }
+    }
+  })
+  return meshGeometry(vertices, triangles)
+}
+
+const vestOpening = linedOpening()
+const pelvis = loft([[-.17,.197,.168,.172],[-.087,.285,.19,.21],[.043,.32,.19,.197],[.147,.29,.171,.171]], .8)
+const thigh = loft([[-.765,.116,.103,.112],[-.63,.127,.13,.133],[-.446,.144,.131,.148],[-.21,.174,.141,.172],[.015,.177,.158,.164]], .83)
+const shin = loft([[-.716,.087,.088,.081],[-.56,.098,.099,.101],[-.376,.112,.127,.139],[-.224,.12,.126,.148],[-.065,.115,.118,.117],[.043,.114,.11,.11]], .87)
+const sleeve = loft([[-.47,.098,.095,.095],[-.335,.103,.109,.105],[-.17,.114,.12,.117],[.016,.13,.132,.12],[.123,.077,.077,.068]])
+const bicep = loft([[-.476,.079,.083,.091],[-.36,.09,.088,.093],[-.255,.107,.127,.093],[-.13,.123,.12,.113],[-.014,.124,.115,.113],[.083,.077,.077,.07]])
+const forearm = loft([[-.403,.066,.077,.066],[-.304,.074,.085,.078],[-.20,.091,.105,.095],[-.098,.102,.107,.102],[.023,.083,.089,.084]], .93)
+const fist = loft([
+  [-.525,.058,.066,.047,.042],[-.502,.095,.09,.075,.035],[-.442,.097,.097,.084,.019],
+  [-.382,.075,.079,.071,.003],[-.354,.067,.076,.063]
+], .65, 12)
+const coatTail = loft([[-.65,.111,.052,.071],[-.566,.16,.061,.073],[-.21,.148,.069,.08],[.086,.135,.076,.08]], .52)
+const headShape = loft([
+  [.041,.054,.14,.057,.038], [.067,.101,.175,.105,.028], [.111,.146,.181,.151,.017],
+  [.19,.182,.199,.183,.006], [.273,.214,.203,.195], [.339,.216,.193,.201],
+  [.409,.202,.185,.199], [.481,.17,.149,.162], [.528,.081,.068,.083]
+], .78, 24)
+
+function hairCap() {
+  const positions = []
+  const triangles = []
+  const steps = 24
+  for (let row = 0; row <= 8; row++) {
+    const t = row / 8
+    for (let i = 0; i < steps; i++) {
+      const angle = i * Math.PI * 2 / steps
+      const front = Math.cos(angle)
+      const edge = 1.03 + (1 - front) * .58 + .053 * Math.sin(angle * 3)
+      const latitude = .025 + t * edge
+      positions.push(
+        Math.sin(angle) * Math.sin(latitude) * .248,
+        .306 + Math.cos(latitude) * .259,
+        -.009 + front * Math.sin(latitude) * .246
+      )
+      if (row) {
+        const a = (row - 1) * steps
+        const b = row * steps
+        const next = (i + 1) % steps
+        triangles.push(a + i, b + i, a + next, a + next, b + i, b + next)
+      }
+    }
+  }
+  return meshGeometry(positions, triangles)
+}
+
+const cap = hairCap()
+const hairDesigns = {
+  player: [
+    [[-.15,.48,.1],[-.18,.62,.13],[-.23,.43,.19],.09],
+    [[-.115,.522,.12],[-.096,.602,.207],[-.14,.339,.212],.086],
+    [[-.007,.55,.104],[.069,.591,.225],[-.022,.357,.234],.092],
+    [[.051,.55,.055],[.158,.598,.189],[.172,.395,.201],.088],
+    [[.065,.536,.009],[.218,.566,.044],[.256,.462,.066],.09],
+    [[.051,.533,-.057],[.187,.585,-.078],[.25,.506,-.207],.076],
+    [[-.084,.51,-.105],[-.168,.574,-.151],[-.214,.45,-.232],.082]
+  ],
+  raider: [
+    [[-.12,.49,.11],[-.243,.57,.132],[-.243,.344,.131],.073],
+    [[-.08,.527,.12],[-.02,.575,.225],[-.124,.36,.221],.084],
+    [[.009,.543,.105],[.125,.587,.215],[.093,.387,.226],.098],
+    [[.063,.524,.057],[.205,.574,.16],[.206,.424,.144],.077]
+  ],
+  striker: [
+    [[-.12,.49,.127],[-.22,.53,.193],[-.215,.284,.148],.08],
+    [[-.067,.527,.137],[.048,.569,.21],[-.048,.345,.228],.085],
+    [[.045,.533,.126],[.185,.534,.197],[.191,.332,.149],.089]
+  ],
+  bruiser: [
+    [[-.113,.495,.13],[-.2,.542,.174],[-.189,.393,.204],.086],
+    [[-.04,.54,.132],[.041,.587,.186],[.073,.455,.241],.09],
+    [[.065,.539,.074],[.186,.564,.129],[.224,.436,.139],.086]
+  ],
+  boss: [
+    [[-.134,.429,.182],[-.219,.575,.119],[-.219,.472,-.169],.085],
+    [[-.077,.47,.169],[-.11,.629,.065],[-.102,.545,-.197],.089],
+    [[.016,.473,.169],[.027,.645,.058],[.03,.557,-.225],.093],
+    [[.098,.467,.144],[.166,.621,.049],[.174,.502,-.188],.088],
+    [[.16,.43,.104],[.244,.535,.031],[.237,.408,-.114],.072]
+  ]
+}
+
+function lock(points, width) {
+  const path = new THREE.QuadraticBezierCurve3(...points.map(p => new THREE.Vector3(...p)))
+  const positions = []
+  const triangles = []
+  const across = new THREE.Vector3()
+  const depth = new THREE.Vector3()
+  const forward = new THREE.Vector3(0, 0, 1)
+  for (let i = 0; i <= 9; i++) {
+    const t = i / 9
+    const center = path.getPoint(t)
+    const tangent = path.getTangent(t)
+    across.crossVectors(tangent, forward).normalize()
+    depth.crossVectors(across, tangent).normalize()
+    const radius = .001 + width * (1 - t) ** .76
+    for (let j = 0; j < 8; j++) {
+      const angle = j * Math.PI / 4
+      const offset = center.clone()
+        .addScaledVector(across, Math.cos(angle) * radius)
+        .addScaledVector(depth, Math.sin(angle) * radius * .52)
+      positions.push(offset.x, offset.y, offset.z)
+      if (i) {
+        const a = (i - 1) * 8 + j
+        const b = (i - 1) * 8 + (j + 1) % 8
+        triangles.push(a, a + 8, b, b, a + 8, b + 8)
+      }
+    }
+  }
+  return meshGeometry(positions, triangles)
+}
+
+const strands = Object.fromEntries(Object.entries(hairDesigns).map(([type, sections]) => [
+  type, sections.map(([start, control, end, width]) => lock([start, control, end], width))
+]))
+const ponytail = lock([[0,.05,.025],[.065,-.064,-.19],[.164,-.44,-.244]], .121)
+
+function panel(points) {
+  const positions = points.flat()
+  const triangles = []
+  for (let i = 1; i < points.length - 1; i++) triangles.push(0, i, i + 1)
+  return meshGeometry(positions, triangles)
+}
+
+function joint(parent, x, y, z = 0) {
+  const group = new THREE.Group()
+  group.position.set(x, y, z)
+  parent.add(group)
+  return group
+}
+
+function part(parent, geometry, material, pos, size, rz = 0, outline = 0) {
+  const mesh = new THREE.Mesh(geometry, material)
+  mesh.position.set(...pos)
+  mesh.scale.set(...size)
+  mesh.rotation.z = rz
+  parent.add(mesh)
+  if (outline) {
+    const border = new THREE.Mesh(geometry, ink)
+    border.scale.set(...size.map(value => 1 + outline / value))
+    mesh.add(border)
+  }
+  return mesh
+}
+
+const unit = [1, 1, 1]
+const origin = [0, 0, 0]
+
+function line(parent, material, start, end, width, thickness = width) {
+  const from = new THREE.Vector3(...start)
+  const to = new THREE.Vector3(...end)
+  const center = from.clone().lerp(to, .5)
+  const mesh = part(parent, softBox, material, center.toArray(), [width, from.distanceTo(to), thickness])
+  mesh.quaternion.setFromUnitVectors(THREE.Object3D.DEFAULT_UP, to.sub(from).normalize())
+}
+
+// Bake details on the same bone and material together while leaving articulated parts independent.
+function batchParts(root) {
+  const bones = []
+  root.traverse(object => { if (object.isGroup) bones.push(object) })
+  for (const bone of bones) {
+    const groups = new Map()
+    for (const mesh of bone.children.filter(object => object.isMesh)) {
+      mesh.updateMatrix()
+      const collect = (part, matrix) => {
+        const geometry = new THREE.BufferGeometry()
+        const source = part.geometry
+        for (const name of ['position', 'normal']) geometry.setAttribute(name, source.getAttribute(name).clone())
+        if (source.index) geometry.setIndex(source.index.clone())
+        geometry.applyMatrix4(matrix)
+        const parts = groups.get(part.material) ?? []
+        parts.push(geometry)
+        groups.set(part.material, parts)
+      }
+      collect(mesh, mesh.matrix)
+      for (const child of mesh.children) {
+        child.updateMatrix()
+        collect(child, mesh.matrix.clone().multiply(child.matrix))
+      }
+      bone.remove(mesh)
+    }
+    for (const [material, geometries] of groups) {
+      bone.add(new THREE.Mesh(mergeGeometries(geometries), material))
+      geometries.forEach(geometry => geometry.dispose())
+    }
+  }
+}
+
+export function buildFighterModel(type) {
+  const style = wardrobes[type]
+  const { build, size } = style
+  const isPlayer = type === 'player'
+  const isBoss = type === 'boss'
+  const bare = style.arms === 'bare'
+  const cloth = color => new THREE.MeshToonMaterial({ color, gradientMap: ramp })
+  const dark = new THREE.MeshBasicMaterial({ color: 0x27212b })
+  const eyeWhite = new THREE.MeshBasicMaterial({ color: 0xe7d1c6 })
+  const iris = new THREE.MeshBasicMaterial({ color: style.iris })
+  const scar = new THREE.MeshBasicMaterial({ color: 0x87544d })
+  const accent = cloth(style.accent)
+  const jacket = cloth(style.jacket)
+  const lining = cloth(style.lining)
+  const pants = cloth(style.pants)
+  const boots = cloth(style.boots)
+  const skin = cloth(style.skin)
+  const hair = cloth(style.hair)
+  const shine = cloth(style.shine)
+  const wraps = cloth(isPlayer ? 0xc5bdb1 : style.accent)
+  const sole = cloth(isPlayer ? 0x969ca2 : 0x625d6a)
+  const root = new THREE.Group()
+  const hips = joint(root, 0, 1.65)
+  const chest = joint(hips, 0, 0)
+  const arms = []
+  const legs = []
+  const loose = []
+
+  part(hips, pelvis, pants, [0, -.04, 0], [build, 1, 1], 0, .014)
+  part(hips, pelvis, boots, [0, .072, .016], [build * 1.026, .23, 1.06], 0, .007)
+  part(hips, softBox, accent, [.067, .087, .23], [.146, .081, .041], -.09)
+  part(hips, softBox, dark, [.066, .09, .253], [.086, .041, .012], -.08)
+
+  part(chest, vest, jacket, origin, [build, 1, 1], 0, .016)
+  part(chest, vestOpening, boots, origin, [build, 1, 1])
+  for (const side of [-1, 1]) {
+    const x = side * build
+    const opening = [[.107,.148], [.116,.36], [.146,.52], [.19,.68], [.176,.79], [.119,.851]]
+    for (let i = 1; i < opening.length; i++) {
+      const [first, last] = [opening[i - 1], opening[i]].map(([width, y]) => {
+        const relativeX = width * side + .013
+        return [relativeX * build, y, vestDepth(relativeX, y) + .014]
+      })
+      line(chest, accent, first, last, isPlayer ? .028 : .02, .016)
+    }
+    line(chest, lining, [.285*x,.29,.171], [.183*x,.386,.215], .043)
+    line(chest, boots, [.235*x,.373,.207], [.28*x,.377,.18], .021)
+    line(chest, accent, [.277*x,.13,.175], [.305*x,.212,.167], .024)
+    if (isBoss || type === 'striker') {
+      const tail = joint(chest, .25*x, .094, -.085)
+      part(tail, coatTail, jacket, [.048*side, 0, 0], unit, side*.115, .011)
+      line(tail, accent, [-.027*side,-.53,.059], [-.032*side,-.203,.069], .016)
+      loose.push(tail)
+    }
+
+    const arm = joint(chest, .431*x, .749, -.009)
+    const elbow = joint(arm, 0, -.447, 0)
+    const armWidth = bare ? 1.035 : 1.08
+    arms.push({ arm, elbow })
+    part(arm, bare ? bicep : sleeve, bare ? skin : jacket, origin, [armWidth * build, 1, build], 0, .013)
+    if (bare) {
+      part(arm, oval, jacket, [.009*side,.037,-.023], [.243*build,.16,.249], side*.18, .008)
+      line(arm, accent, [.055*side,.073,.098], [.096*side,-.051,.105], .025)
+      if (!isPlayer) part(arm, softBox, lining, [.01*side,-.193,.004], [.239*build,.078,.25], side*.09)
+    } else {
+      const cuff = style.arms === 'rolled'
+      part(arm, softBox, lining, [.007*side,cuff ? -.331 : -.22,.006], [.237*build,.085,.234], side*.1, .006)
+      line(arm, accent, [.061*side,.031,.123], [.08*side,-.204,.108], .019)
+    }
+    part(elbow, forearm, style.arms === 'sleeves' ? jacket : skin, origin, [build, 1, build], 0, .011)
+    part(elbow, softBox, style.arms === 'sleeves' ? lining : wraps, [0,-.304,.004], [.172*build,.169,.17*build], .02*side)
+    for (let i = 0; i < 3; i++) {
+      line(elbow, isPlayer ? sole : accent, [-.075,-.245-i*.043,.088*build], [.075,-.264-i*.043,.091*build], .011)
+    }
+    part(elbow, fist, boots, origin, [build, 1, build], -.04*side, .009)
+    part(elbow, oval, lining, [0,-.467,.118*build], [.158*build,.079,.048], -.05*side)
+    line(elbow, wraps, [-.065,-.455,.132*build], [.061,-.439,.132*build], .022, .015)
+    part(elbow, oval, bare ? skin : boots, [-.071*side,-.414,.071], [.067,.105,.093], .25*side)
+
+    const hip = joint(hips, .165*x, -.049, 0)
+    const knee = joint(hip, 0, -.71, 0)
+    const foot = joint(knee, 0, -.725, 0)
+    legs.push({ hip, knee, foot })
+    part(hip, thigh, pants, origin, [build, 1, build], 0, .013)
+    part(hip, softBox, lining, [.10*side,-.305,.03], [.097,.302,.224], side*.075, .007)
+    line(hip, jacket, [.139*side,-.168,.114], [.116*side,-.51,.122], .024)
+    line(hip, sole, [.146*side,-.226,.145], [.069*side,-.257,.149], .012)
+    part(knee, shin, pants, origin, [build, 1, build], 0, .013)
+    part(knee, softBox, lining, [0,-.086,.108], [.164*build,.141,.081], side*.091, .008)
+    line(knee, jacket, [.094*side,-.206,.105], [.078*side,-.506,.084], .016)
+    part(foot, softBox, boots, [0,-.054,.041], [.205*build,.182,.354], side*.028, .01)
+    part(foot, softBox, sole, [0,-.137,.058], [.217*build,.05,.361], side*.028, .007)
+    part(foot, oval, lining, [0,-.051,.154], [.196*build,.127,.171], side*.022)
+    line(foot, jacket, [.101*side,-.068,-.054], [.1*side,-.094,.135], .023, .02)
+    for (let i = 0; i < 3; i++) {
+      const z = .065 + i*.035
+      line(foot, accent, [-.057,.026-i*.009,z], [.057,.026-i*.009,z+.012], .014)
+    }
+  }
+
+  const head = joint(chest, 0, .884, .012)
+  part(head, oval, skin, [0,.029,.022], [.224,.282,.222], 0, .009)
+  part(head, headShape, skin, origin, unit, 0, .013)
+  part(head, cap, hair, origin, unit, 0, .01)
+  const nose = meshGeometry([-.034,.247,.197, .034,.247,.197, .019,.244,.239, -.014,.242,.239, 0,.308,.206, 0,.212,.215],
+    [0,3,4,3,2,4,2,1,4,0,5,3,3,5,2,2,5,1])
+  part(head, nose, skin, origin, unit)
+  line(head, scar, [-.047,.147,.195], [.038,.151,.201], .011, .009)
+  for (const side of [-1, 1]) {
+    part(head, oval, skin, [side*.207,.238,.013], [.075,.123,.089], -.15*side, .006)
+    if (isPlayer || type === 'striker') part(head, softBox, accent, [side*.222,.205,.048], [.022,.038,.024], -.15*side)
+    const eye = joint(head, side*.088, .294, .202)
+    eye.rotation.y = side*.34
+    eye.rotation.z = side*.17
+    part(eye, panel([[-.054,-.014,0],[.044,-.012,0],[.059,.007,0],[.037,.022,0],[-.043,.016,0]]), dark, origin, unit)
+    part(eye, panel([[-.042,-.01,.003],[.037,-.009,.003],[.047,.006,.003],[.022,.015,.003],[-.033,.009,.003]]), eyeWhite, origin, unit)
+    part(eye, oval, iris, [-.007*side, .003, .007], [.033,.027,.011])
+    part(eye, oval, dark, [-.01*side,.004,.012], [.013,.02,.008])
+    part(eye, oval, eyeWhite, [-.016*side,.009,.016], [.01,.008,.007])
+    line(eye, dark, [-.051,.044,.004],[.046,.049,.008], isBoss ? .016 : .013, .009)
+    line(head, scar, [.132*side,.235,.194], [.162*side,.245,.173], .007)
+  }
+  if (isBoss) line(head, scar, [-.157,.215,.167], [-.13,.281,.188], .014, .012)
+  if (type === 'bruiser') line(head, dark, [.033,.112,.168], [-.015,.103,.177], .014, .01)
+  strands[type].forEach((geometry, i) => {
+    part(head, geometry, i % 3 === 1 || (isBoss && i % 2 === 0) ? shine : hair, origin, unit)
+  })
+
+  if (isPlayer) {
+    part(head, oval, lining, [0,.061,-.01], [.264,.126,.231], -.1, .008)
+    const knot = joint(chest, -.135,.831,-.113)
+    part(knot, oval, jacket, origin, [.16,.104,.129], -.36)
+    const ribbon = joint(knot, -.033, 0, -.056)
+    part(ribbon, lock([[0,0,0],[-.25,-.03,-.21],[-.425,-.34,-.339]], .09), accent, origin, unit)
+    part(ribbon, lock([[.015,-.047,-.013],[-.158,-.123,-.218],[-.261,-.39,-.337]], .067), jacket, origin, unit)
+    loose.push(ribbon)
+  }
+  if (type === 'striker') {
+    const tail = joint(head, .022,.438,-.2)
+    part(tail, ponytail, hair, origin, unit)
+    part(tail, oval, accent, [0,.016,-.009], [.13,.074,.114], .2)
+    loose.push(tail)
+  }
+
+  batchParts(root)
+  return { root, hips, chest, head, arms, legs, loose, size, hitMaterials: [jacket, accent, skin, pants] }
+}

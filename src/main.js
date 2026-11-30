@@ -138,7 +138,7 @@ function createGame() {
 }
 
 function introCenter() {
-  return player.x - (camera.aspect < .93 ? 2.25 : camera.aspect < 1.35 ? 2.7 : 3.5)
+  return player.x - (camera.aspect < .93 ? 2.25 : camera.aspect < 1.35 ? 2.7 : 3.18)
 }
 
 function render(dt) {
@@ -177,7 +177,7 @@ function render(dt) {
 
 function poseFighter(actor, dt) {
   const portraitYaw = mode === 'intro'
-    ? Math.atan2(camera.position.x - actor.x, camera.position.z - actor.z) + actor.face * .24
+    ? Math.atan2(camera.position.x - actor.x, camera.position.z - actor.z) + actor.face * .53
     : undefined
   actor.rig.pose(actor, clock, dt, portraitYaw)
 }
