@@ -29,8 +29,12 @@ const zones = [
   { name: '货运通道', opponents: [['raider', 14, .25], ['bruiser', 17.5, -1.1], ['striker', 21.6, 1.66], ['raider', 25, -1.72]] },
   { name: '末端装卸台', opponents: [['striker', 35, -.65], ['boss', 41, .18], ['raider', 44, 1.42]] }
 ]
-const light = { windup: .11, duration: .33, range: 2.32, lane: 1.19, damage: 15, knockback: 1.85, stun: .24 }
-const heavy = { windup: .23, duration: .67, range: 2.96, lane: 1.62, damage: 29, knockback: 2.8, stun: .45, heavy: true }
+const lightChain = [
+  { move: 'jab', windup: .09, duration: .26, range: 2.2, lane: 1.16, damage: 12, knockback: .75, stun: .29 },
+  { move: 'hook', windup: .12, duration: .31, range: 2.43, lane: 1.26, damage: 15, knockback: .95, stun: .34 },
+  { move: 'kick', windup: .17, duration: .43, range: 2.76, lane: 1.44, damage: 21, knockback: 2.76, stun: .43 }
+]
+const heavy = { move: 'slam', windup: .28, duration: .72, range: 3.02, lane: 1.66, damage: 32, knockback: 3.2, stun: .48, heavy: true }
 const audio = makeAudio()
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 
@@ -57,6 +61,9 @@ let endDelay = 0
 let hitStop = 0
 let shake = 0
 let queuedAction = null
+let queueTime = 0
+let lightStep = 0
+let chainTime = 0
 let pendingRender = 0
 
 function makeActor(type, x, z, phase) {
@@ -160,10 +167,19 @@ function render(dt) {
     if (gate) gate.userData.stripe.opacity = .31 + Math.sin(clock * 5) * .18
   })
 
-  player.rig.pose(player, clock, dt)
-  for (const actor of opponents.flat()) actor.rig.pose(actor, clock, dt)
+  poseFighter(player, dt)
+  for (const fighters of opponents) {
+    for (const actor of fighters) poseFighter(actor, dt)
+  }
   ui.damage.style.opacity = mode === 'playing' ? Math.min(1, player.flash * 6) : 0
   renderer.render(scene, camera)
+}
+
+function poseFighter(actor, dt) {
+  const portraitYaw = mode === 'intro'
+    ? Math.atan2(camera.position.x - actor.x, camera.position.z - actor.z) + actor.face * .24
+    : undefined
+  actor.rig.pose(actor, clock, dt, portraitYaw)
 }
 
 function titleScreen() {
@@ -197,6 +213,7 @@ function startGame() {
   stage.gates.forEach(gate => { if (gate) gate.visible = true })
   score = combo = bestCombo = comboTime = zoneIndex = endDelay = hitStop = shake = 0
   unlocked = false
+  resetChain()
   ui.intro.hidden = ui.modal.hidden = ui.bossHud.hidden = ui.advance.hidden = true
   ui.hud.hidden = ui.touch.hidden = false
   ui.hud.inert = false
@@ -248,6 +265,14 @@ function updateGame(dt) {
   const edge = SECTOR_ENDS[zoneIndex]
   const maxX = unlocked && zoneIndex < zones.length - 1 ? edge + .75 : edge - .27
   const active = current.filter(actor => !actor.dead)
+  if (queuedAction) {
+    queueTime -= dt
+    if (queueTime <= 0) queuedAction = null
+  }
+  if (chainTime > 0) {
+    chainTime -= dt
+    if (chainTime <= 0) resetChain()
+  }
   updatePlayer(active, dt)
   tickActor(player, dt, minX, maxX)
   for (const actor of current) {
@@ -260,6 +285,7 @@ function updateGame(dt) {
     if (endDelay > .74) showModal('lost')
   } else if (unlocked && zoneIndex < zones.length - 1 && player.x > edge + .11) {
     zoneIndex++
+    resetChain()
     unlocked = false
     ui.advance.hidden = true
     opponents[zoneIndex].forEach(actor => { actor.hidden = false })
@@ -326,6 +352,7 @@ function updatePlayer(active, dt) {
     player.invulnerable = .39
     player.stun = 0
     player.attack = null
+    resetChain()
     player.dx = x || (z ? 0 : player.face)
     player.dz = z
     if (dir) player.face = dir
@@ -342,7 +369,8 @@ function updatePlayer(active, dt) {
   }
   if (dir) player.face = dir
   if (queuedAction === 'KeyJ' || queuedAction === 'KeyK') {
-    const config = queuedAction === 'KeyK' ? heavy : light
+    const isHeavy = queuedAction === 'KeyK'
+    const config = isHeavy ? heavy : lightChain[lightStep]
     const inRange = active.filter(actor => Math.abs(actor.z - player.z) < config.lane && Math.abs(actor.x - player.x) < config.range)
     const target = inRange.reduce((closest, actor) => {
       if (!closest) return actor
@@ -351,6 +379,14 @@ function updatePlayer(active, dt) {
     }, null)
     if (target && !dir && Math.abs(target.x - player.x) > .15) player.face = Math.sign(target.x - player.x)
     beginAttack(player, config)
+    if (isHeavy) {
+      resetChain()
+      effects.charge(player, config.windup)
+      audio.play('charge')
+    } else {
+      lightStep = (lightStep + 1) % lightChain.length
+      chainTime = lightStep ? config.duration + .36 : 0
+    }
     queuedAction = null
     return
   }
@@ -416,7 +452,10 @@ function advanceAttack(actor, targets, dt) {
   if (!attack.fired && attack.elapsed >= config.windup) {
     attack.fired = true
     const isPlayer = actor === player
-    effects.swing(actor, config.heavy, !isPlayer)
+    if (isPlayer) {
+      if (config.heavy) effects.heavySwing(actor)
+      else effects.lightSwing(actor, config.move)
+    } else effects.enemySwing(actor, config.heavy)
     let touched = false
     for (const target of targets) {
       if (target.dead || target.invulnerable > 0) continue
@@ -426,7 +465,8 @@ function advanceAttack(actor, targets, dt) {
       strike(actor, target, config)
       touched = true
     }
-    audio.play(touched ? isPlayer ? config.heavy ? 'heavy' : 'hit' : 'hurt' : 'swing')
+    if (isPlayer) audio.play(touched ? config.move : config.heavy ? 'heavyMiss' : 'swing')
+    else audio.play(touched ? 'hurt' : 'swing')
   }
   if (attack.elapsed >= config.duration) actor.attack = null
 }
@@ -442,6 +482,8 @@ function strike(actor, target, config) {
   if (isPlayer) {
     target.invulnerable = .57
     combo = comboTime = 0
+    resetChain()
+    effects.cancelCharge()
   } else {
     combo++
     comboTime = 2.2
@@ -452,9 +494,20 @@ function strike(actor, target, config) {
     target.dead = true
     if (!isPlayer) score += enemyTypes[target.type].points
   }
-  hitStop = Math.max(hitStop, config.heavy ? .058 : .035)
-  shake = Math.max(shake, config.heavy ? .22 : .12)
-  effects.impact(target.x - actor.face * .19, target.type === 'boss' ? 2.56 : 1.85, target.z + .23, config.heavy, isPlayer)
+  const finisher = config.move === 'kick'
+  hitStop = Math.max(hitStop, config.heavy ? .067 : finisher ? .046 : .035)
+  shake = Math.max(shake, config.heavy ? .23 : finisher ? .16 : .12)
+  const impactX = target.x - actor.face * .16
+  const impactY = target.type === 'boss' ? 2.45 : 1.82
+  const impactZ = target.z + .25
+  if (isPlayer) effects.enemyImpact(impactX, impactY, impactZ, config.heavy)
+  else if (config.heavy) effects.heavyImpact(impactX, impactY, impactZ)
+  else effects.lightImpact(impactX, impactY, impactZ, config.move, actor.face)
+}
+
+function resetChain() {
+  lightStep = 0
+  chainTime = 0
 }
 
 function resetInput() {
@@ -468,7 +521,9 @@ function resetInput() {
 
 function queueAction(code) {
   if (mode !== 'playing' || player.dead) return
-  if (code !== 'Space' || player.dodgeWait < .16) queuedAction = code
+  if (code === 'Space' && player.dodgeWait >= .16) return
+  queuedAction = code
+  queueTime = code === 'Space' ? .32 : .42
 }
 
 function showModal(next) {

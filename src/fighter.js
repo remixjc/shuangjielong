@@ -2,43 +2,123 @@ import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 
 const cube = new RoundedBoxGeometry(1, 1, 1, 2, .13)
-const armor = new THREE.IcosahedronGeometry(.5, 1)
-const pipe = new THREE.CylinderGeometry(.5, .5, 1, 8)
-const taper = new THREE.CylinderGeometry(.52, .38, 1, 7)
-const visor = new RoundedBoxGeometry(1, 1, 1, 2, .22)
+const oval = new THREE.SphereGeometry(.5, 16, 12)
+const tube = new THREE.CylinderGeometry(.49, .4, 1, 12)
+const chin = new THREE.LatheGeometry([
+  [0, -.51], [.2, -.49], [.33, -.40], [.44, -.25], [.49, -.06],
+  [.5, .13], [.47, .31], [.34, .45], [0, .51]
+].map(([x, y]) => new THREE.Vector2(x, y)), 24)
 const shadowShape = new THREE.PlaneGeometry(1, 1)
 shadowShape.rotateX(-Math.PI / 2)
+const ramp = new THREE.DataTexture(new Uint8Array([54, 126, 199, 255]), 4, 1, THREE.RedFormat)
+ramp.minFilter = ramp.magFilter = THREE.NearestFilter
+ramp.needsUpdate = true
+const ink = new THREE.MeshBasicMaterial({ color: 0x121621, side: THREE.BackSide })
 
 const styles = {
-  player: { shell: 0x2c6d73, panel: 0x448c8e, accents: 0x9ce8d8, light: 0x62fff0, cloth: 0x1b333f, sole: 0x10232e },
-  raider: { shell: 0x6a3845, panel: 0xae6169, accents: 0xe9b0a2, light: 0xff6474, cloth: 0x352835, sole: 0x231d2c },
-  striker: { shell: 0x58507d, panel: 0x7b70ad, accents: 0xcfc1eb, light: 0xd4a0ff, cloth: 0x2c2b47, sole: 0x25243a },
-  bruiser: { shell: 0x70524c, panel: 0xb58463, accents: 0xf4bd8c, light: 0xffad64, cloth: 0x392d32, sole: 0x28242b },
-  boss: { shell: 0x71413d, panel: 0xb55d41, accents: 0xf2b181, light: 0xff8057, cloth: 0x372735, sole: 0x231d2b }
+  player: { coat: 0x3fadb3, trim: 0xadf4e7, clothes: 0x253d59, gear: 0x233044, skin: 0xe5a785, hair: 0xa7c2e7, streak: 0xe0f5ff, eyes: 0x177c92 },
+  raider: { coat: 0xb54f68, trim: 0xffa4a9, clothes: 0x432e4c, gear: 0x392433, skin: 0xb8755d, hair: 0x382b50, streak: 0x6d4572, eyes: 0x743249 },
+  striker: { coat: 0x8973bf, trim: 0xe2c0ff, clothes: 0x393451, gear: 0x24263d, skin: 0xf0b99d, hair: 0x575385, streak: 0x9278bc, eyes: 0x6b417f },
+  bruiser: { coat: 0xc18552, trim: 0xffc590, clothes: 0x4d3c48, gear: 0x50323c, skin: 0xa96d4f, hair: 0x3c252d, streak: 0x80473d, eyes: 0x824633 },
+  boss: { coat: 0x9d3d45, trim: 0xffb758, clothes: 0x402834, gear: 0x351f32, skin: 0xd69071, hair: 0xa3a3bd, streak: 0xe0cad8, eyes: 0x903346 }
 }
+
+const locks = {
+  player: [
+    [[-.29,.58,.13],[-.3,.76,.17],[-.41,.57,.25]],
+    [[-.26,.63,.18],[-.18,.80,.28],[-.25,.43,.41]],
+    [[-.13,.67,.18],[.02,.79,.29],[-.07,.46,.43]],
+    [[.02,.66,.16],[.21,.76,.29],[.16,.49,.43]],
+    [[.13,.64,.12],[.35,.73,.19],[.37,.53,.30]],
+    [[.03,.64,-.06],[.19,.80,-.09],[.36,.82,-.19]]
+  ],
+  raider: [
+    [[-.27,.56,.02],[-.34,.71,.14],[-.40,.37,.13]],
+    [[-.24,.62,.15],[-.21,.77,.23],[-.27,.48,.38]],
+    [[-.14,.66,.17],[.05,.78,.30],[.09,.51,.41]],
+    [[.03,.66,.13],[.27,.75,.28],[.31,.55,.35]]
+  ],
+  striker: [
+    [[-.26,.56,.06],[-.37,.52,.18],[-.39,.19,.22]],
+    [[-.19,.65,.16],[-.09,.76,.31],[-.18,.45,.39]],
+    [[-.06,.65,.17],[.19,.68,.31],[.28,.45,.35]],
+    [[.18,.60,.11],[.36,.50,.15],[.36,.23,.19]],
+    [[0,.56,-.22],[.09,.73,-.39],[.19,.28,-.55]]
+  ],
+  bruiser: [
+    [[-.2,.60,.12],[-.2,.72,.20],[-.32,.55,.26]],
+    [[-.11,.64,.14],[.08,.77,.21],[.04,.54,.37]],
+    [[.06,.63,.06],[.25,.71,.16],[.34,.54,.25]]
+  ],
+  boss: [
+    [[-.28,.55,.19],[-.28,.73,.18],[-.34,.70,-.19]],
+    [[-.15,.58,.19],[-.13,.77,.19],[-.10,.74,-.26]],
+    [[.01,.58,.2],[.08,.78,.16],[.17,.72,-.27]],
+    [[.15,.57,.18],[.27,.72,.09],[.4,.62,-.2]]
+  ]
+}
+
+function hairLock(points) {
+  const path = new THREE.QuadraticBezierCurve3(...points.map(p => new THREE.Vector3(...p)))
+  const vertices = []
+  const indices = []
+  const cross = new THREE.Vector3()
+  const axis = new THREE.Vector3(0, 0, 1)
+  for (let i = 0; i <= 8; i++) {
+    const t = i / 8
+    const point = path.getPoint(t)
+    cross.crossVectors(path.getTangent(t), axis).normalize()
+    const width = .124 * (1 - t) ** .65 + .003
+    for (let j = 0; j < 8; j++) {
+      const angle = j * Math.PI / 4
+      vertices.push(point.x + cross.x * Math.cos(angle) * width, point.y + cross.y * Math.cos(angle) * width, point.z + Math.sin(angle) * width * .71)
+      if (i > 0) {
+        const a = (i - 1) * 8 + j
+        const b = (i - 1) * 8 + (j + 1) % 8
+        indices.push(a, a + 8, b, b, a + 8, b + 8)
+      }
+    }
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3))
+  geometry.setIndex(indices)
+  geometry.computeVertexNormals()
+  return geometry
+}
+
+const hairMeshes = Object.fromEntries(Object.entries(locks).map(([type, paths]) => [type, paths.map(hairLock)]))
 
 export function makeFighter(scene, glow, type) {
   const style = styles[type]
   const isPlayer = type === 'player'
   const isBoss = type === 'boss'
-  const plate = color => new THREE.MeshStandardMaterial({ color, metalness: .29, roughness: .62 })
-  const shell = plate(style.shell)
-  const panel = plate(style.panel)
-  const edge = plate(style.accents)
-  const cloth = plate(style.cloth)
-  const sole = plate(style.sole)
-  const black = plate(0x15222d)
-  const glowPlate = new THREE.MeshBasicMaterial({ color: style.light, toneMapped: false })
-  const shine = new THREE.MeshBasicMaterial({ color: 0xe8fff9, toneMapped: false })
+  const toon = color => new THREE.MeshToonMaterial({ color, gradientMap: ramp })
+  const coat = toon(style.coat)
+  const trim = toon(style.trim)
+  const clothes = toon(style.clothes)
+  const gear = toon(style.gear)
+  const skin = toon(style.skin)
+  const hair = toon(style.hair)
+  const streak = toon(style.streak)
+  const stitch = toon(0x172036)
+  const eyes = new THREE.MeshBasicMaterial({ color: style.eyes })
+  const white = new THREE.MeshBasicMaterial({ color: 0xfff4ea })
+  const eyebrow = new THREE.MeshBasicMaterial({ color: isPlayer ? 0x42516d : 0x302030 })
+  const lips = new THREE.MeshBasicMaterial({ color: isBoss ? 0x7d3d43 : 0x8b4b51 })
   const root = new THREE.Group()
   scene.add(root)
 
-  function part(parent, geometry, mat, pos, size, rz = 0) {
-    const mesh = new THREE.Mesh(geometry, mat)
+  function part(parent, geometry, material, pos, size, rz = 0, outline = false) {
+    const mesh = new THREE.Mesh(geometry, material)
     mesh.position.set(...pos)
     mesh.scale.set(...size)
     mesh.rotation.z = rz
     parent.add(mesh)
+    if (outline) {
+      const border = new THREE.Mesh(geometry, ink)
+      border.scale.set(1 + .018 / size[0], 1 + .018 / size[1], 1 + .018 / size[2])
+      mesh.add(border)
+    }
     return mesh
   }
   function joint(parent, x, y, z = 0) {
@@ -48,92 +128,80 @@ export function makeFighter(scene, glow, type) {
     return group
   }
 
-  const chest = joint(root, 0, 1.62)
+  const chest = joint(root, 0, 1.63)
   const legs = []
   const arms = []
-  const upperArmor = isBoss ? 1.16 : 1
-  part(chest, cube, sole, [0, .015, -.018], [.72, .31, .44])
-  part(chest, taper, cloth, [0, .49, -.01], [1.08 * upperArmor, .91, .68])
-  part(chest, cube, shell, [0, .67, .17], [.85 * upperArmor, .53, .39])
-  part(chest, cube, black, [0, .08, .073], [.75, .18, .4])
-  part(chest, cube, glowPlate, [0, .08, .295], [.14, .075, .035])
-  part(chest, cube, panel, [0, .37, .28], [.42, .2, .19])
-  part(chest, cube, glowPlate, [0, .55, .382], [.18, .11, .04])
-  part(chest, cube, shine, [0, .559, .405], [.065, .044, .026])
-  part(chest, cube, sole, [0, .61, -.36], [.54, .63, .23])
+  const outerwear = isBoss ? 1.19 : type === 'bruiser' ? 1.12 : 1
+  part(chest, oval, clothes, [0, .035, 0], [.77, .44, .54], 0, true)
+  part(chest, tube, coat, [0, .47, -.006], [1.02 * outerwear, .91, .66], 0, true)
+  part(chest, oval, coat, [0, .71, -.03], [1.14 * outerwear, .47, .7], 0, true)
+  part(chest, cube, clothes, [0, .48, .299], [.37, .74, .144])
+  part(chest, cube, gear, [0, .155, .297], [.79, .104, .102])
+  part(chest, cube, trim, [0, .154, .36], [.16, .086, .051])
+  part(chest, cube, stitch, [0, .154, .386], [.093, .039, .021])
   for (const side of [-1, 1]) {
-    part(chest, cube, panel, [side * .245, .756, .342], [.36, .23, .23], side * -.28)
-    part(chest, cube, edge, [side * .231, .79, .464], [.285, .032, .027], side * -.28)
-    part(chest, cube, black, [side * .245, .22, .282], [.222, .14, .097])
-    part(chest, cube, glowPlate, [side * .263, .615, -.496], [.044, .34, .024])
-    if (isPlayer) part(chest, cube, panel, [side * .33, .2, -.326], [.19, .55, .09], side * .23)
-
-    const arm = joint(chest, side * (isBoss ? .68 : .58), .8, .012)
-    const elbow = joint(arm, 0, -.44, 0)
+    part(chest, cube, trim, [side * .191, .66, .373], [.126, .44, .09], side * -.4)
+    part(chest, cube, trim, [side * .169, .306, .354], [.027, .251, .029], side * .05)
+    part(chest, cube, gear, [side * .307, .366, .293], [.169, .055, .05], side * .22)
+    if (isBoss) {
+      part(chest, oval, gear, [side * .41, .737, -.104], [.52, .34, .67], side * .15, true)
+      part(chest, cube, trim, [side * .405, .78, .233], [.24, .059, .07], side * -.15)
+      part(chest, oval, coat, [side * .338, -.14, -.19], [.35, .61, .31], side * .14, true)
+    }
+    const arm = joint(chest, side * .5 * outerwear, .773, .01)
+    const elbow = joint(arm, 0, -.43, 0)
     arms.push({ arm, elbow })
-    part(arm, armor, shell, [0, -.052, 0], [.5 * upperArmor, .48, .6])
-    part(arm, cube, panel, [side * .086, -.061, .145], [.331 * upperArmor, .28, .31], side * .13)
-    part(arm, cube, glowPlate, [side * .154, -.041, .309], [.118, .045, .027], side * .13)
-    part(arm, pipe, cloth, [0, -.3, 0], [.23, .38, .245])
-    part(elbow, armor, black, [0, 0, 0], [.29, .244, .29])
-    const gauntlet = isBoss ? 1.32 : isPlayer ? 1.11 : 1
-    part(elbow, cube, shell, [0, -.24, .062], [.32 * gauntlet, .43, .35 * gauntlet])
-    part(elbow, cube, panel, [0, -.215, .238], [.251 * gauntlet, .28, .113])
-    part(elbow, cube, glowPlate, [0, -.205, .302], [.043, .205, .023])
-    part(elbow, cube, edge, [0, -.368, .246], [.219 * gauntlet, .039, .09])
-    part(elbow, cube, sole, [0, -.486, .12], [.26 * gauntlet, .225, .283])
-    part(elbow, cube, panel, [0, -.482, .243], [.22 * gauntlet, .105, .093])
+    part(arm, oval, coat, [0, -.12, 0], [.37 * outerwear, .59, .418], side * .07, true)
+    part(arm, oval, trim, [side * .038, -.305, .012], [.347 * outerwear, .124, .388], 0, true)
+    part(elbow, oval, skin, [0, -.128, 0], [.257, .446, .287], 0, true)
+    part(elbow, oval, gear, [0, -.285, .017], [.302 * outerwear, .285, .327], 0, true)
+    part(elbow, cube, trim, [0, -.26, .163], [.183 * outerwear, .042, .039], side * -.13)
+    part(elbow, oval, gear, [0, -.451, .038], [.306 * outerwear, .266, .343], 0, true)
+    part(elbow, oval, skin, [side * -.117, -.408, .122], [.106, .152, .136], side * .29)
 
-    const hip = joint(root, side * .23, 1.62, 0)
-    const knee = joint(hip, 0, -.65, 0)
-    const foot = joint(knee, 0, -.72, 0)
+    const hip = joint(root, side * .23, 1.6, 0)
+    const knee = joint(hip, 0, -.66, 0)
+    const foot = joint(knee, 0, -.704, 0)
     legs.push({ hip, knee, foot })
-    part(hip, taper, cloth, [0, -.27, 0], [.385, .65, .395])
-    part(hip, cube, shell, [side * .042, -.27, .142], [.27, .43, .174], side * .09)
-    part(hip, cube, edge, [side * .14, -.24, .236], [.03, .29, .022], side * .09)
-    part(knee, armor, panel, [0, -.028, .14], [.34, .33, .34])
-    part(knee, pipe, sole, [0, -.378, -.015], [.295, .5, .31])
-    part(knee, cube, shell, [0, -.386, .11], [.31, .44, .24])
-    part(knee, cube, glowPlate, [side * .079, -.32, .244], [.039, .23, .027], side * -.06)
-    part(foot, cube, black, [0, -.141, .064], [.355, .185, .55])
-    part(foot, cube, panel, [0, -.085, .213], [.309, .144, .297])
-    part(foot, cube, edge, [0, -.139, .356], [.239, .031, .034])
+    part(hip, oval, clothes, [0, -.245, 0], [.413 * outerwear, .779, .465], side * .05, true)
+    part(hip, cube, coat, [side * .103, -.25, .175], [.165, .373, .098], side * .11)
+    part(hip, cube, trim, [side * .119, -.139, .22], [.15, .04, .03], side * .11)
+    part(knee, oval, clothes, [0, -.29, .014], [.334 * outerwear, .73, .382], 0, true)
+    part(knee, oval, gear, [0, -.11, .129], [.327, .261, .18], 0, true)
+    part(knee, cube, trim, [side * .075, -.41, .185], [.043, .23, .037], side * -.09)
+    part(foot, cube, gear, [0, -.093, .107], [.361, .249, .573], 0, true)
+    part(foot, cube, trim, [0, -.191, .126], [.361, .061, .582], 0, true)
+    part(foot, oval, coat, [0, -.064, .263], [.309, .144, .264])
   }
 
-  const head = joint(chest, 0, 1.024, .006)
-  part(head, pipe, black, [0, .045, 0], [.32, .29, .34])
-  part(head, armor, shell, [0, .398, -.034], [.64, .77, .66])
-  part(head, cube, sole, [0, .292, .176], [.48, .42, .31])
-  part(head, cube, panel, [0, .233, .303], [.38, .207, .133])
-  part(head, cube, black, [0, .408, .29], [.526, .245, .15])
-  part(head, visor, glowPlate, [0, .425, .376], [.464, isBoss ? .069 : .105, .065])
-  part(head, cube, shine, [isBoss ? -.08 : .031, .439, .413], [.127, .024, .017])
-  part(head, armor, panel, [0, .622, -.02], [.53, .272, .63])
+  const head = joint(chest, 0, .969, .005)
+  part(head, oval, skin, [0, .053, .014], [.28, .34, .335])
+  part(head, chin, skin, [0, .383, .02], [.638, .692, .607], 0, true)
+  part(head, oval, hair, [0, .53, -.104], [.686, .47, .64], 0, true)
+  part(head, oval, skin, [0, .34, .317], [.095, .109, .114])
+  part(head, oval, lips, [0, .224, .294], [.139, .021, .032], -.055)
   for (const side of [-1, 1]) {
-    part(head, cube, shell, [side * .23, .32, .278], [.115, .287, .163], side * -.22)
-    part(head, cube, edge, [side * .28, .45, .138], [.051, .182, .228], side * .2)
-    if (isPlayer || isBoss) part(head, armor, cloth, [side * .232, .577, -.104], [.235, .47, .48], side * .26)
-    if (isBoss) part(head, cube, panel, [side * .32, .665, -.012], [.116, .41, .18], side * -.29)
+    part(head, oval, skin, [side * .3, .347, .007], [.136, .2, .141], side * -.19, true)
+    const eye = joint(head, side * .135, .424, .291)
+    eye.rotation.y = side * .47
+    part(eye, oval, eyebrow, [0, 0, .006], [.191, .102, .042], side * .13)
+    part(eye, oval, white, [0, -.009, .024], [.168, .071, .024], side * .13)
+    part(eye, oval, eyes, [-side * .012, -.009, .039], [.066, .067, .022])
+    part(eye, oval, white, [-side * .027, .008, .051], [.023, .021, .014])
+    part(eye, cube, eyebrow, [0, .078, .015], [.18, .033, .032], side * .21)
+    if (isPlayer || type === 'striker') part(head, oval, trim, [side * .342, .302, .053], [.057, .09, .062])
   }
+  if (isBoss) part(head, cube, lips, [-.2, .325, .251], [.025, .105, .024], -.42)
+  hairMeshes[type].forEach((geometry, i) => part(head, geometry, i % 3 === 1 ? streak : hair, [0, 0, 0], [1, 1, 1]))
 
   let sash
-  if (isPlayer) {
-    sash = joint(chest, -.22, .95, -.32)
-    part(sash, cube, cloth, [-.18, -.33, -.13], [.19, .72, .073], -.31)
-    part(sash, cube, edge, [-.29, -.63, -.13], [.15, .065, .08], -.31)
-    part(chest, cube, edge, [.364, .8, .385], [.16, .043, .052], -.28)
-  } else if (type === 'striker') {
-    part(head, armor, panel, [0, .725, -.134], [.14, .38, .63], .12)
-    part(head, cube, glowPlate, [0, .755, .035], [.045, .076, .045])
+  if (isPlayer || type === 'raider') {
+    part(head, oval, trim, [0, .103, -.004], [.488, .181, .425], -.09, true)
+    sash = joint(chest, -.25, .985, -.202)
+    part(sash, cube, trim, [-.245, -.138, -.053], [.61, .152, .062], .33, true)
+    part(sash, cube, coat, [-.515, -.23, -.073], [.225, .137, .05], .42, true)
+    if (isPlayer) part(sash, cube, trim, [-.265, -.26, -.116], [.467, .11, .057], .52, true)
   }
-
-  const flare = new THREE.Sprite(new THREE.SpriteMaterial({
-    map: glow, color: style.light, opacity: .64, transparent: true,
-    blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
-  }))
-  flare.position.set(0, .427, .438)
-  flare.scale.set(.86, .33, 1)
-  head.add(flare)
 
   const shadow = new THREE.Mesh(shadowShape, new THREE.MeshBasicMaterial({
     map: glow, color: 0x010609, transparent: true, opacity: .48, depthWrite: false
@@ -141,22 +209,26 @@ export function makeFighter(scene, glow, type) {
   shadow.position.y = .027
   scene.add(shadow)
 
-  const hitMaterials = [shell, panel, edge, cloth]
+  const hitMaterials = [coat, trim, skin, clothes]
   const size = isBoss ? 1.34 : type === 'bruiser' ? 1.13 : type === 'striker' ? .92 : 1
-  function pose(actor, clock, dt) {
+  function pose(actor, clock, dt, portraitYaw) {
     root.visible = shadow.visible = !actor.hidden
     if (actor.hidden) return
     const step = Math.min(1, Math.hypot(actor.vx, actor.vz) / 3.9)
     const phase = actor.stride
     const idle = Math.sin(clock * 3.5 + actor.phase)
     let lean = 0.02 + step * .13
-    let turn = actor.face * (.67 + step * .18)
+    let turn = portraitYaw ?? actor.face * (.67 + step * .18)
     let crouch = 0
     let roll = 0
     let fall = 0
     chest.rotation.set(-.04, 0, idle * .014)
     head.rotation.set(.035, 0, 0)
-    if (sash) sash.rotation.x = -.12 - step * .75 + idle * .125
+    if (sash) {
+      sash.rotation.x = -.12 - step * .62 + idle * .15
+      sash.rotation.y = .3 * actor.face + Math.sin(clock * 5 + actor.phase) * .17
+      sash.rotation.z = step * .46 + idle * .11
+    }
 
     for (let i = 0; i < 2; i++) {
       const sign = i ? 1 : -1
@@ -177,16 +249,45 @@ export function makeFighter(scene, glow, type) {
       const side = actor.swing
       const { arm, elbow } = arms[side]
       const other = arms[1 - side]
-      arm.rotation.x = -.45 + windup * (config.heavy ? 1.12 : .62) - strike * (config.heavy ? 2.91 : 2.13)
-      arm.rotation.z *= 1 - strike * .7
-      if (config.heavy) arm.rotation.z += (side ? 1 : -1) * (.33 * windup - .45 * strike)
-      elbow.rotation.x = -.98 - windup * .36 + strike * 1.26
-      other.arm.rotation.x = -.75 - strike * .15
-      chest.rotation.y = (side ? -1 : 1) * (windup * .27 - strike * .72)
-      chest.rotation.x = config.heavy ? .17 * strike - .09 * windup : .08 * strike
-      turn += actor.face * strike * .34
-      lean += strike * .17
-      crouch = .09 * windup
+      const mirror = side ? 1 : -1
+      const history = windup * (1 - strike)
+      other.arm.rotation.x = -.64 - strike * .2
+      if (config.move === 'hook') {
+        arm.rotation.x = -.46 + .55 * history - strike * 2.65
+        arm.rotation.z = mirror * (.22 + history * .27 - strike * .48)
+        elbow.rotation.x = -.93 - strike * .35
+        chest.rotation.y = mirror * (-.44 * history + 1.01 * strike)
+        lean -= strike * .21
+        crouch = .17 * history
+      } else if (config.move === 'kick') {
+        const front = legs[actor.face > 0 ? 0 : 1]
+        front.hip.rotation.x = -.09 - history * .65 - strike * 1.53
+        front.hip.rotation.z = -actor.face * strike * .32
+        front.knee.rotation.x = .12 + history * 1.45 + strike * .19
+        front.foot.rotation.x = .17 + strike * .54
+        arm.rotation.x = -.55 + strike * .85
+        other.arm.rotation.x = -.74 - strike * .86
+        turn += actor.face * (.48 * history + strike * 1.12)
+        lean -= strike * .36
+        roll = actor.face * strike * .19
+      } else if (config.heavy) {
+        arm.rotation.x = -.53 - history * 2.33 - strike * .81
+        arm.rotation.z = mirror * (.24 + history * .31)
+        elbow.rotation.x = -.71 - history * .34 + strike * .6
+        chest.rotation.x = -.29 * history + strike * .47
+        chest.rotation.y = mirror * (-.45 * history + .63 * strike)
+        lean += strike * .31
+        crouch = .14 * history + strike * .24
+      } else {
+        arm.rotation.x = -.45 + history * .55 - strike * 1.38
+        arm.rotation.z = mirror * (.18 - strike * .16)
+        elbow.rotation.x = -.82 - history * .51 + strike * .74
+        chest.rotation.y = mirror * (-.27 * history + strike * .67)
+        lean += strike * .19
+        crouch = .08 * history
+      }
+      if (config.move !== 'kick') turn += actor.face * strike * .35
+      if (sash) sash.rotation.y += actor.face * strike * .57
     }
 
     if (actor.dodge > 0) {
@@ -212,17 +313,19 @@ export function makeFighter(scene, glow, type) {
     root.position.set(actor.x, .025 + bob - crouch + fall * .05, actor.z)
     root.rotation.order = 'YXZ'
     root.rotation.x = lean
-    root.rotation.y = THREE.MathUtils.lerp(root.rotation.y, turn, 1 - Math.exp(-19 * dt))
+    root.rotation.y = portraitYaw === undefined
+      ? THREE.MathUtils.lerp(root.rotation.y, turn, 1 - Math.exp(-19 * dt))
+      : turn
     root.rotation.z = roll
-    root.scale.setScalar(size * (actor.dead ? Math.max(.01, 1 - Math.max(0, actor.deadTime - .75) * 2.2) : 1))
+    const remaining = actor.dead ? Math.max(.01, 1 - Math.max(0, actor.deadTime - .75) * 2.2) : 1
+    root.scale.setScalar(size * remaining * (portraitYaw === undefined ? 1 : 1.13))
     shadow.position.x = actor.x
     shadow.position.z = actor.z - .041
     shadow.material.opacity = actor.dead ? Math.max(0, .48 - actor.deadTime * .39) : .48
     shadow.scale.set((1.86 + fall) * size, 1, 1.39 * size)
-    flare.material.opacity = .52 + idle * .09
     for (const material of hitMaterials) {
-      material.emissive.setHex(actor.flash > 0 ? 0xffa885 : 0x000000)
-      material.emissiveIntensity = actor.flash > 0 ? .58 : 0
+      material.emissive.setHex(actor.flash > 0 ? 0xffbba1 : 0x000000)
+      material.emissiveIntensity = actor.flash > 0 ? .37 : 0
     }
   }
 

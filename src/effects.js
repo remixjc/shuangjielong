@@ -1,119 +1,277 @@
 import * as THREE from 'three'
 
+const mint = 0x72ffea
+const blue = 0x90cbff
+const violet = 0xbda0ff
+const gold = 0xff9b40
+const hot = 0xffdf9a
+const red = 0xff5f7b
+const white = 0xf1ffff
+const lightColors = { jab: mint, hook: blue, kick: violet }
+
+function slashShape() {
+  const vertices = []
+  const indices = []
+  for (let i = 0; i <= 32; i++) {
+    const t = i / 32
+    const angle = (t - .5) * Math.PI * 1.25
+    const width = Math.sin(Math.PI * t) ** .8 * (.31 - t * .18)
+    for (const radius of [1 - width, 1]) vertices.push(Math.cos(angle) * radius, Math.sin(angle) * radius, 0)
+    const a = i * 2
+    if (i) indices.push(a - 2, a - 1, a, a - 1, a + 1, a)
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3))
+  geometry.setIndex(indices)
+  return geometry
+}
+
+function flashShape() {
+  const shape = new THREE.Shape()
+  for (let i = 0; i <= 16; i++) {
+    const angle = i * Math.PI / 8
+    const radius = i % 2 ? .19 : i % 4 ? .6 : 1
+    const x = Math.cos(angle) * radius
+    const y = Math.sin(angle) * radius
+    if (i) shape.lineTo(x, y)
+    else shape.moveTo(x, y)
+  }
+  return new THREE.ShapeGeometry(shape)
+}
+
 export function makeEffects(scene, glow) {
-  const sparkShape = new THREE.BoxGeometry(1, 1, 1)
-  const ringShape = new THREE.RingGeometry(.81, 1, 32)
-  const arcShape = new THREE.RingGeometry(.64, 1, 24, 1, 0, Math.PI * 1.13)
-  const palette = [0x75fff2, 0xffb36b, 0xff637c, 0xf5fff2]
-  const slots = Array.from({ length: 107 }, (_, i) => {
-    const geometry = i < 79 ? sparkShape : i < 93 ? ringShape : arcShape
+  const pools = [
+    ['spark', 112, new THREE.BoxGeometry(1, 1, 1)],
+    ['debris', 36, new THREE.IcosahedronGeometry(.5, 0)],
+    ['ring', 18, new THREE.RingGeometry(.86, 1, 40)],
+    ['slash', 22, slashShape()],
+    ['flash', 14, flashShape()]
+  ]
+  const slots = pools.flatMap(([kind, count, geometry]) => Array.from({ length: count }, () => {
     const material = new THREE.MeshBasicMaterial({
       transparent: true, depthWrite: false, toneMapped: false,
-      side: THREE.DoubleSide, blending: THREE.AdditiveBlending
+      side: kind === 'debris' ? THREE.FrontSide : THREE.DoubleSide,
+      blending: kind === 'debris' ? THREE.NormalBlending : THREE.AdditiveBlending
     })
     const mesh = new THREE.Mesh(geometry, material)
     mesh.visible = false
     scene.add(mesh)
-    return { mesh, age: Infinity, life: 0, speed: new THREE.Vector3(), size: 1, kind: i < 79 ? 'spark' : i < 93 ? 'ring' : 'arc' }
-  })
-  const bursts = Array.from({ length: 7 }, () => {
+    return { kind, mesh, age: Infinity, life: 0, speed: new THREE.Vector3(), scale: new THREE.Vector3(), spin: 0 }
+  }))
+  const makeGlow = () => {
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
       map: glow, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false
     }))
     sprite.visible = false
     scene.add(sprite)
-    return { sprite, age: Infinity, life: .29, size: 1 }
-  })
-  function use(kind, x, y, z, color, life, size) {
+    return sprite
+  }
+  const bursts = Array.from({ length: 7 }, () => ({ sprite: makeGlow(), age: Infinity, life: .32, size: 1 }))
+  const chargeGlow = makeGlow()
+  chargeGlow.material.color.setHex(gold)
+  const chargeState = { actor: null, elapsed: 0, duration: 0 }
+
+  function use(kind, x, y, z, color, life, sx, sy = sx, sz = sx) {
     const slot = slots.find(item => item.kind === kind && item.age >= item.life)
     if (!slot) return null
     const { mesh } = slot
     slot.age = 0
     slot.life = life
-    slot.size = size
+    slot.spin = 0
     slot.speed.set(0, 0, 0)
+    slot.scale.set(sx, sy, sz)
     mesh.position.set(x, y, z)
     mesh.rotation.set(0, 0, 0)
     mesh.material.color.setHex(color)
-    mesh.material.opacity = .82
-    mesh.scale.setScalar(size)
+    mesh.material.opacity = 1
+    mesh.scale.copy(slot.scale)
     mesh.visible = true
     return slot
   }
-  function impact(x, y, z, heavy, enemy) {
-    const color = palette[enemy ? 2 : heavy ? 1 : 0]
-    const ring = use('ring', x, y, z + .085, color, .28, heavy ? 1.25 : .76)
-    if (ring) ring.mesh.rotation.y = -.24
-    if (heavy) {
-      const wave = use('ring', x, .046, z, color, .42, 2.15)
-      if (wave) wave.mesh.rotation.x = -Math.PI / 2
-    }
-    const burst = bursts.find(item => item.age >= item.life)
-    if (burst) {
-      burst.age = 0
-      burst.size = heavy ? 2.9 : 1.72
-      burst.sprite.position.set(x, y, z + .11)
-      burst.sprite.material.color.setHex(color)
-      burst.sprite.material.opacity = .9
-      burst.sprite.scale.set(burst.size, burst.size, 1)
-      burst.sprite.visible = true
-    }
-    for (let i = 0; i < (heavy ? 26 : 14); i++) {
-      const angle = Math.random() * 2 * Math.PI
-      const speed = (heavy ? 3.6 : 1.7) + Math.random() * 5.5
-      const spark = use('spark', x, y, z, i % 4 ? color : palette[3], .18 + Math.random() * .34, .5 + Math.random() * .8)
-      if (spark) spark.speed.set(Math.cos(angle) * speed, Math.sin(angle) * speed + 1.2, (Math.random() - .5) * 3.6)
+
+  function burst(x, y, z, color, size) {
+    const slot = bursts.find(item => item.age >= item.life)
+    if (!slot) return
+    slot.age = 0
+    slot.size = size
+    slot.sprite.position.set(x, y, z)
+    slot.sprite.material.color.setHex(color)
+    slot.sprite.material.opacity = .9
+    slot.sprite.scale.setScalar(size)
+    slot.sprite.visible = true
+  }
+
+  function sparks(x, y, z, color, count, force, bias = 0) {
+    for (let i = 0; i < count; i++) {
+      const angle = Math.random() * (2 * Math.PI)
+      const speed = force * (.5 + Math.random() * .75)
+      const spark = use('spark', x, y, z, i % 3 ? color : white, .17 + Math.random() * .29, .7 + Math.random() * .67)
+      if (!spark) break
+      spark.speed.set(Math.cos(angle) * speed + bias, Math.sin(angle) * speed + 1.3, (Math.random() - .5) * 3.3)
     }
   }
-  function swing(actor, heavy, enemy) {
-    const color = palette[enemy ? 2 : heavy ? 1 : 0]
-    const arc = use('arc', actor.x + actor.face * .63, 1.87, actor.z + .18, color, heavy ? .26 : .15, heavy ? 1.43 : .95)
-    if (!arc) return
-    arc.mesh.rotation.set(-.82, actor.face * .34, actor.face > 0 ? -1.27 : 1.53)
-    arc.speed.x = actor.face * 3.3
-  }
-  function dodge(actor) {
-    const ring = use('ring', actor.x, .044, actor.z, palette[0], .29, 1.45)
+
+  function groundRing(x, z, color, size, life) {
+    const ring = use('ring', x, .055, z, color, life, size)
     if (ring) ring.mesh.rotation.x = -Math.PI / 2
   }
+
+  function lightSwing(actor, move) {
+    const { x, z, face } = actor
+    if (move === 'jab') {
+      for (let i = 0; i < 4; i++) {
+        const line = use('flash', x + face * (.78 + i * .17), 1.62 + i * .135, z + .31, i % 2 ? white : mint, .17, .58 - i * .074, .09)
+        if (line) line.speed.x = face * 3.4
+      }
+      return
+    }
+    const hook = move === 'hook'
+    const arc = use('slash', x + face * .63, hook ? 1.54 : 1.39, z + .35, lightColors[move], hook ? .26 : .34, hook ? 1.16 : 1.82)
+    if (arc) {
+      arc.mesh.rotation.set(hook ? -.1 : -1.11, face * .21, face > 0 ? -.58 : Math.PI + .58)
+      arc.speed.set(face * 2.82, hook ? 2.5 : .2, 0)
+      arc.spin = face * (hook ? 3.1 : -2.1)
+    }
+    if (!hook) {
+      const echo = use('slash', x + face * .36, 1.48, z + .27, blue, .24, 1.49)
+      if (echo) {
+        echo.mesh.rotation.set(-1.16, face * .23, face > 0 ? -.47 : Math.PI + .47)
+        echo.speed.x = face * 2.8
+        echo.spin = -face * 2.3
+      }
+    }
+  }
+
+  function lightImpact(x, y, z, move, face) {
+    const color = lightColors[move]
+    const size = move === 'kick' ? .91 : move === 'hook' ? .7 : .52
+    const flash = use('flash', x, y, z, color, .22, size, move === 'hook' ? size * 1.47 : size * .83)
+    if (flash) flash.mesh.rotation.z = face * (move === 'hook' ? .35 : -.22)
+    burst(x, y, z, color, size * 2)
+    sparks(x, y, z, color, move === 'kick' ? 19 : 12, move === 'kick' ? 5.25 : 3.9, face * 1.1)
+  }
+
+  function charge(actor, duration) {
+    chargeState.actor = actor
+    chargeState.elapsed = 0
+    chargeState.duration = duration
+    chargeGlow.visible = true
+    chargeGlow.material.opacity = .25
+    chargeGlow.position.set(actor.x + actor.face * .33, 2.5, actor.z + .27)
+    chargeGlow.scale.setScalar(.8)
+  }
+
+  function cancelCharge() {
+    chargeState.actor = null
+    chargeGlow.visible = false
+  }
+
+  function heavySwing(actor) {
+    cancelCharge()
+    const { x, z, face } = actor
+    const arc = use('slash', x + face * .7, 1.95, z + .43, gold, .34, 1.69, 2.13)
+    if (arc) {
+      arc.mesh.rotation.set(-.08, face * .13, face > 0 ? .59 : Math.PI - .59)
+      arc.speed.set(face * 2.9, -2.52, 0)
+      arc.spin = -face * 4.5
+    }
+    const groundX = x + face * 1.38
+    groundRing(groundX, z, gold, 1.61, .33)
+    sparks(groundX, .22, z + .22, gold, 13, 4.2, face)
+  }
+
+  function heavyImpact(x, y, z) {
+    use('flash', x, y, z, hot, .29, 1.42, 1.68)
+    use('flash', x, y - .11, z + .03, gold, .38, .75, 1.97)
+    burst(x, y, z, gold, 3.9)
+    groundRing(x, z, hot, 1.91, .4)
+    groundRing(x, z, gold, 2.9, .54)
+    sparks(x, y, z, gold, 31, 8.2)
+    for (let i = 0; i < 16; i++) {
+      const chip = use('debris', x + (Math.random() - .5) * .85, .15, z + (Math.random() - .5) * 1.05, i % 3 ? 0xaa6245 : gold, .34 + Math.random() * .38, .075 + Math.random() * .15)
+      if (!chip) break
+      chip.speed.set((Math.random() - .5) * 6.2, 1.8 + Math.random() * 3.6, (Math.random() - .5) * 5.8)
+      chip.spin = (Math.random() - .5) * 19
+    }
+  }
+
+  function enemySwing(actor, heavy) {
+    const arc = use('slash', actor.x + actor.face * .64, 1.79, actor.z + .26, red, .22, heavy ? 1.29 : .84)
+    if (arc) {
+      arc.mesh.rotation.set(-.73, 0, actor.face > 0 ? -.6 : Math.PI + .6)
+      arc.speed.x = actor.face * 2.7
+    }
+  }
+
+  function enemyImpact(x, y, z, heavy) {
+    use('flash', x, y, z, red, .25, heavy ? .95 : .61)
+    burst(x, y, z, red, heavy ? 2.13 : 1.5)
+    sparks(x, y, z, red, heavy ? 21 : 13, heavy ? 6 : 4)
+  }
+
+  function dodge(actor) {
+    groundRing(actor.x, actor.z, mint, 1.45, .29)
+  }
+
   function update(dt) {
+    if (chargeState.actor) {
+      chargeState.elapsed += dt
+      const t = Math.min(1, chargeState.elapsed / chargeState.duration)
+      const actor = chargeState.actor
+      chargeGlow.position.set(actor.x + actor.face * (.39 - t * .65), 2.21 + t * .75, actor.z + .44)
+      chargeGlow.material.opacity = .32 + t * .58
+      chargeGlow.scale.setScalar(.72 + t * 1.9)
+    }
     for (const slot of slots) {
       if (slot.age >= slot.life) continue
       slot.age += dt
-      const { mesh, speed, size, kind } = slot
+      const { mesh, speed, scale, kind } = slot
       const t = Math.min(1, slot.age / slot.life)
       mesh.visible = t < 1
-      mesh.material.opacity = (1 - t) ** 1.6 * .92
+      mesh.material.opacity = (1 - t) ** 1.4
       mesh.position.addScaledVector(speed, dt)
+      mesh.rotation.z += slot.spin * dt
       if (kind === 'spark') {
         speed.y -= dt * 9
         mesh.rotation.z = Math.atan2(speed.y, speed.x)
-        mesh.scale.set((.09 + speed.length() * .028) * size * (1 - t * .7), .033 * size, .035)
+        mesh.scale.set((.12 + speed.length() * .036) * scale.x * (1 - t * .7), .032 * scale.y, .035)
+      } else if (kind === 'debris') {
+        speed.y -= dt * 12
+        if (mesh.position.y <= .035) {
+          mesh.position.y = .035
+          speed.y = Math.max(0, -speed.y * .24)
+          speed.x *= .72
+          speed.z *= .72
+        }
+        mesh.rotation.x += slot.spin * dt
       } else {
-        mesh.scale.setScalar(size * (.29 + .89 * t))
-        if (kind === 'arc') mesh.rotation.z += dt * 5
+        const growth = kind === 'ring' ? .28 + 1.14 * t : .73 + t * .43
+        mesh.scale.copy(scale).multiplyScalar(growth)
       }
     }
-    for (const burst of bursts) {
-      if (burst.age >= burst.life) continue
-      burst.age += dt
-      const t = burst.age / burst.life
-      burst.sprite.visible = t < 1
-      burst.sprite.material.opacity = .99 * (1 - t) ** 2
-      burst.sprite.scale.setScalar(burst.size * (.72 + t * .59))
+    for (const slot of bursts) {
+      if (slot.age >= slot.life) continue
+      slot.age += dt
+      const t = Math.min(1, slot.age / slot.life)
+      slot.sprite.visible = t < 1
+      slot.sprite.material.opacity = .99 * (1 - t) ** 2
+      slot.sprite.scale.setScalar(slot.size * (.72 + t * .59))
     }
   }
+
   function clear() {
+    cancelCharge()
     for (const slot of slots) {
       slot.age = Infinity
       slot.mesh.visible = false
     }
-    for (const burst of bursts) {
-      burst.age = Infinity
-      burst.sprite.visible = false
+    for (const slot of bursts) {
+      slot.age = Infinity
+      slot.sprite.visible = false
     }
   }
-  return { impact, swing, dodge, update, clear }
+
+  return { lightSwing, lightImpact, charge, cancelCharge, heavySwing, heavyImpact, enemySwing, enemyImpact, dodge, update, clear }
 }
 
 export function makeAudio() {
@@ -153,8 +311,12 @@ export function makeAudio() {
     if (!enabled) return
     const spec = {
       swing: ['triangle', 181, 71, .105, .14],
-      hit: ['sawtooth', 139, 51, .135, .23],
-      heavy: ['square', 91, 31, .24, .24],
+      jab: ['triangle', 237, 81, .113, .24],
+      hook: ['sawtooth', 158, 69, .151, .21],
+      kick: ['triangle', 201, 46, .189, .29],
+      charge: ['sine', 91, 245, .24, .18],
+      heavyMiss: ['sawtooth', 133, 39, .24, .16],
+      slam: ['square', 86, 27, .31, .29],
       hurt: ['triangle', 163, 46, .22, .31],
       dodge: ['sine', 224, 56, .15, .13],
       clear: ['triangle', 392, 592, .36, .18],
@@ -168,7 +330,7 @@ export function makeAudio() {
     const envelope = context.createGain()
     const filter = context.createBiquadFilter()
     filter.type = 'lowpass'
-    filter.frequency.value = kind === 'heavy' ? 380 : 720
+    filter.frequency.value = kind === 'slam' ? 360 : 720
     wave.type = type
     wave.frequency.setValueAtTime(start, time)
     wave.frequency.exponentialRampToValueAtTime(end, time + duration * .78)
