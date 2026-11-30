@@ -14,7 +14,7 @@ ramp.needsUpdate = true
 const ink = new THREE.MeshBasicMaterial({ color: 0x111420, side: THREE.BackSide })
 
 const wardrobes = {
-  player: { jacket: 0x268f8c, lining: 0x19454b, accent: 0x96f2d7, pants: 0x344051, boots: 0x202c37, skin: 0xd99570, hair: 0x66768e, shine: 0xb5c5d9, iris: 0x217469, arms: 'bare', build: 1, size: 1 },
+  player: { jacket: 0x268f8c, lining: 0x19454b, accent: 0x96f2d7, pants: 0x344051, boots: 0x202c37, skin: 0xd99570, hair: 0x211e22, shine: 0x403234, iris: 0x4c2f28, arms: 'bare', build: 1, size: 1 },
   raider: { jacket: 0x94334e, lining: 0x4e263a, accent: 0xd98689, pants: 0x382e40, boots: 0x282334, skin: 0xad6951, hair: 0x282332, shine: 0x624655, iris: 0x7e3a38, arms: 'rolled', build: .96, size: 1 },
   striker: { jacket: 0x644ba1, lining: 0x403061, accent: 0xbda9f4, pants: 0x313043, boots: 0x25243e, skin: 0xe3a388, hair: 0x332d49, shine: 0x6d5387, iris: 0x653b81, arms: 'sleeves', build: .86, size: .96 },
   bruiser: { jacket: 0xa6603d, lining: 0x704535, accent: 0xe9a46a, pants: 0x473e4a, boots: 0x35292d, skin: 0xaa6749, hair: 0x332724, shine: 0x653d38, iris: 0x733e29, arms: 'bare', build: 1.23, size: 1.1 },
@@ -110,7 +110,37 @@ const headShape = loft([
   [.409,.202,.185,.199], [.481,.17,.149,.162], [.528,.081,.068,.083]
 ], .78, 24)
 
-function hairCap() {
+const playerHeadShape = loft([
+  [.024,.047,.071,.061,.054], [.044,.092,.126,.095,.039],
+  [.071,.129,.153,.128,.025], [.109,.153,.166,.154,.017],
+  [.152,.174,.178,.177,.009], [.207,.196,.191,.19,.003],
+  [.26,.208,.195,.202], [.318,.213,.182,.208],
+  [.375,.207,.176,.202], [.428,.188,.166,.185],
+  [.481,.161,.133,.154], [.523,.092,.077,.091]
+], .88, 32)
+
+function playerDepth(x, y) {
+  const width = THREE.MathUtils.lerp(.153, .208, THREE.MathUtils.clamp((y - .109) / .151, 0, 1))
+  const center = THREE.MathUtils.lerp(.183, .196, THREE.MathUtils.clamp((y - .109) / .151, 0, 1))
+  return center * (1 - (Math.abs(x) / width) ** (2 / .88)) ** .44
+}
+
+function faceDetail(outline, lift) {
+  return panel(outline.map(([x, y]) => [x, y, playerDepth(x, y) + lift]))
+}
+
+const smile = faceDetail([
+  [-.071,.155],[-.042,.145],[-.015,.144],[.012,.145],[.042,.15],[.072,.159],
+  [.048,.128],[.019,.119],[-.012,.119],[-.043,.127]
+].reverse(), .012)
+const smileInterior = faceDetail([
+  [-.058,.153],[-.026,.146],[.018,.147],[.063,.156],[.04,.138],[.008,.132],[-.027,.135]
+].reverse(), .017)
+const smileHighlight = faceDetail([
+  [-.047,.15],[-.021,.146],[.02,.147],[.05,.152],[.035,.143],[.005,.139],[-.026,.141]
+].reverse(), .02)
+
+function hairCap(player = false) {
   const positions = []
   const triangles = []
   const steps = 24
@@ -120,11 +150,12 @@ function hairCap() {
       const angle = i * Math.PI * 2 / steps
       const front = Math.cos(angle)
       const edge = 1.03 + (1 - front) * .58 + .053 * Math.sin(angle * 3)
-      const latitude = .025 + t * edge
+      const frontHairline = .72 + (1 - front) * .75 + .11 * Math.sin(angle * 3) - .05 * Math.sin(angle * 6)
+      const latitude = .025 + t * (player ? frontHairline : edge)
       positions.push(
-        Math.sin(angle) * Math.sin(latitude) * .248,
-        .306 + Math.cos(latitude) * .259,
-        -.009 + front * Math.sin(latitude) * .246
+        Math.sin(angle) * Math.sin(latitude) * (player ? .226 : .248),
+        .306 + Math.cos(latitude) * (player ? .263 : .259),
+        -.009 + front * Math.sin(latitude) * (player ? .229 : .246)
       )
       if (row) {
         const a = (row - 1) * steps
@@ -138,15 +169,19 @@ function hairCap() {
 }
 
 const cap = hairCap()
+const playerCap = hairCap(true)
 const hairDesigns = {
   player: [
-    [[-.15,.48,.1],[-.18,.62,.13],[-.23,.43,.19],.09],
-    [[-.115,.522,.12],[-.096,.602,.207],[-.14,.339,.212],.086],
-    [[-.007,.55,.104],[.069,.591,.225],[-.022,.357,.234],.092],
-    [[.051,.55,.055],[.158,.598,.189],[.172,.395,.201],.088],
-    [[.065,.536,.009],[.218,.566,.044],[.256,.462,.066],.09],
-    [[.051,.533,-.057],[.187,.585,-.078],[.25,.506,-.207],.076],
-    [[-.084,.51,-.105],[-.168,.574,-.151],[-.214,.45,-.232],.082]
+    [[-.119,.459,.136],[-.141,.577,.091],[-.123,.529,-.137],.052],
+    [[-.037,.501,.127],[-.078,.595,.035],[-.088,.527,-.163],.064],
+    [[.025,.492,.139],[.016,.585,.036],[.011,.531,-.195],.062],
+    [[.079,.479,.126],[.128,.578,.048],[.123,.517,-.178],.069],
+    [[.135,.448,.106],[.201,.541,.028],[.171,.459,-.179],.067],
+    [[.181,.404,.104],[.235,.462,.016],[.186,.389,-.163],.051],
+    [[-.17,.419,.109],[-.223,.449,.012],[-.191,.377,-.165],.055],
+    [[-.058,.487,.158],[-.086,.437,.183],[-.135,.369,.162],.019],
+    [[.061,.481,.146],[.119,.447,.16],[.156,.41,.138],.016],
+    [[-.17,.405,.111],[-.217,.368,.117],[-.218,.255,.063],.028]
   ],
   raider: [
     [[-.12,.49,.11],[-.243,.57,.132],[-.243,.344,.131],.073],
@@ -207,6 +242,7 @@ const strands = Object.fromEntries(Object.entries(hairDesigns).map(([type, secti
   type, sections.map(([start, control, end, width]) => lock([start, control, end], width))
 ]))
 const ponytail = lock([[0,.05,.025],[.065,-.064,-.19],[.164,-.44,-.244]], .121)
+const playerTail = lock([[0,.007,.017],[.01,-.084,-.067],[.023,-.202,-.066]], .076)
 
 function panel(points) {
   const positions = points.flat()
@@ -381,25 +417,40 @@ export function buildFighterModel(type) {
 
   const head = joint(chest, 0, .884, .012)
   part(head, oval, skin, [0,.029,.022], [.224,.282,.222], 0, .009)
-  part(head, headShape, skin, origin, unit, 0, .013)
-  part(head, cap, hair, origin, unit, 0, .01)
-  const nose = meshGeometry([-.034,.247,.197, .034,.247,.197, .019,.244,.239, -.014,.242,.239, 0,.308,.206, 0,.212,.215],
-    [0,3,4,3,2,4,2,1,4,0,5,3,3,5,2,2,5,1])
-  part(head, nose, skin, origin, unit)
-  line(head, scar, [-.047,.147,.195], [.038,.151,.201], .011, .009)
+  part(head, isPlayer ? playerHeadShape : headShape, skin, origin, unit, 0, .013)
+  part(head, isPlayer ? playerCap : cap, hair, origin, unit, 0, .01)
+  if (isPlayer) {
+    part(head, oval, skin, [.001,.252,.192], [.053,.111,.071], -.045)
+    part(head, oval, skin, [.002,.219,.216], [.074,.046,.058], -.03)
+    part(head, smile, cloth(0xcc8273), origin, unit)
+    part(head, smileInterior, scar, origin, unit)
+    part(head, smileHighlight, eyeWhite, origin, unit)
+  } else {
+    const nose = meshGeometry([-.034,.247,.197, .034,.247,.197, .019,.244,.239, -.014,.242,.239, 0,.308,.206, 0,.212,.215],
+      [0,3,4,3,2,4,2,1,4,0,5,3,3,5,2,2,5,1])
+    part(head, nose, skin, origin, unit)
+    line(head, scar, [-.047,.147,.195], [.038,.151,.201], .011, .009)
+  }
   for (const side of [-1, 1]) {
     part(head, oval, skin, [side*.207,.238,.013], [.075,.123,.089], -.15*side, .006)
-    if (isPlayer || type === 'striker') part(head, softBox, accent, [side*.222,.205,.048], [.022,.038,.024], -.15*side)
-    const eye = joint(head, side*.088, .294, .202)
-    eye.rotation.y = side*.34
-    eye.rotation.z = side*.17
+    if (type === 'striker') part(head, softBox, accent, [side*.222,.205,.048], [.022,.038,.024], -.15*side)
+    const eye = joint(head, side * (isPlayer ? .093 : .088), isPlayer ? .286 : .294, isPlayer ? .191 : .202)
+    eye.rotation.y = side * (isPlayer ? .25 : .34)
+    eye.rotation.z = side * (isPlayer ? .074 : .17)
+    if (isPlayer) eye.scale.y = .81
     part(eye, panel([[-.054,-.014,0],[.044,-.012,0],[.059,.007,0],[.037,.022,0],[-.043,.016,0]]), dark, origin, unit)
     part(eye, panel([[-.042,-.01,.003],[.037,-.009,.003],[.047,.006,.003],[.022,.015,.003],[-.033,.009,.003]]), eyeWhite, origin, unit)
     part(eye, oval, iris, [-.007*side, .003, .007], [.033,.027,.011])
     part(eye, oval, dark, [-.01*side,.004,.012], [.013,.02,.008])
     part(eye, oval, eyeWhite, [-.016*side,.009,.016], [.01,.008,.007])
-    line(eye, dark, [-.051,.044,.004],[.046,.049,.008], isBoss ? .016 : .013, .009)
-    line(head, scar, [.132*side,.235,.194], [.162*side,.245,.173], .007)
+    if (isPlayer) {
+      line(eye, dark, [-.047,.055,.012],[.006,.068,.012], .02, .012)
+      line(eye, dark, [.002,.068,.012],[.053,.052,.009], .014, .01)
+      part(head, oval, skin, [side*.029,.216,.207], [.037,.026,.037], side*.14)
+    } else {
+      line(eye, dark, [-.051,.044,.004],[.046,.049,.008], isBoss ? .016 : .013, .009)
+      line(head, scar, [.132*side,.235,.194], [.162*side,.245,.173], .007)
+    }
   }
   if (isBoss) line(head, scar, [-.157,.215,.167], [-.13,.281,.188], .014, .012)
   if (type === 'bruiser') line(head, dark, [.033,.112,.168], [-.015,.103,.177], .014, .01)
@@ -408,6 +459,10 @@ export function buildFighterModel(type) {
   })
 
   if (isPlayer) {
+    const tie = joint(head, -.006,.301,-.2)
+    part(tie, oval, hair, origin, [.151,.153,.148])
+    part(tie, playerTail, hair, origin, unit)
+    loose.push(tie)
     part(head, oval, lining, [0,.061,-.01], [.264,.126,.231], -.1, .008)
     const knot = joint(chest, -.135,.831,-.113)
     part(knot, oval, jacket, origin, [.16,.104,.129], -.36)
