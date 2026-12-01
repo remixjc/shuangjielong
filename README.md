@@ -2,7 +2,7 @@
 
 [在线游玩](https://remixjc.github.io/shuangjielong/)
 
-一款原创 3D 横版街机清关游戏。穿过雨夜码头的三个战斗区域，击败码头监工。前两个区域清除后会恢复生命值。角色采用动漫风格 3D 建模。轻击可接直拳、勾拳和回旋踢，重击为独立的蓄力砸拳。
+一款原创 3D 横版街机清关游戏。穿过雨夜码头的三个战斗区域，击败码头监工。前两个区域清除后会恢复生命值。角色采用有骨骼、蒙皮和纹理的写实 3D 模型。轻击可接直拳、勾拳和回旋踢，重击为独立的蓄力砸拳。
 
 | 操作 | 键盘 |
 | --- | --- |
@@ -25,20 +25,28 @@ npm run dev
 
 `npm run build` 生成静态产物 `dist/`，`npm run preview` 在本地预览构建结果。
 
-场景和敌人由 Three.js 几何体生成，主角使用带骨骼与动作的 Blender GLB 资产。音效由 Web Audio 合成。支持 WebGL 2 的现代浏览器可直接运行。页面使用 SIL Open Font License 授权的 Barlow Condensed 字体。
+场景由 Three.js 生成。主角和对手共享从 Blender 导出的蒙皮网格、骨骼和贴图，浏览器内生成角色的配色与比例变体。音效由 Web Audio 合成。支持 WebGL 2 的现代浏览器可直接运行。页面使用 SIL Open Font License 授权的 Barlow Condensed 字体。
 
 视觉、控制和响应式布局见[设计规范](docs/design-spec.md)。推送到 `main` 后，GitHub Actions 构建并发布到 GitHub Pages。
 
-## 编辑主角
+## 编辑角色
 
-[Blender 源文件](art/hero.blend)中包含蒙皮网格、骨骼，以及按朝向划分的待机、跑动和攻击动作。若直接在 Blender 修改，用 glTF 2.0 的 NLA Tracks 模式重新导出 GLB，并保留骨骼、材质和动作名称。
+[Blender 源文件](art/hero.blend)包含游戏骨架、蒙皮网格、贴图与主角动作。直接编辑时，使用 glTF 2.0 的 NLA Tracks 模式导出，并保留骨骼、材质和动作名称。
 
-要由仓库里的网格和动作代码重新生成资产，使用本地 Blender 5.2 和 glTF Transform CLI：
+从源网格重新生成时，准备 Blender 5.2 和 glTF Transform CLI，然后运行：
 
 ```sh
 hero_tmp="$(mktemp -d)"
-node scripts/hero-source.mjs "$hero_tmp/hero.json"
-blender -b --python-exit-code 1 --python scripts/build-hero.py -- "$hero_tmp/hero.json" art/hero.blend "$hero_tmp/hero.glb"
-gltf-transform resample "$hero_tmp/hero.glb" "$hero_tmp/hero-resampled.glb"
-gltf-transform meshopt "$hero_tmp/hero-resampled.glb" src/assets/hero.glb --level medium
+hero_source="https://raw.githubusercontent.com/kblood/CharacterCreator/852e48f316b90a0937234886630e4fb4cdfd1f78/output"
+for asset in base_body clothing_jacket clothing_tshirt clothing_jeans clothing_boots hair_ponytail01 hair_short04; do
+  curl -fsSL "$hero_source/$asset.glb" -o "$hero_tmp/$asset.glb"
+done
+node scripts/hero-source.mjs "$hero_tmp/motion.json"
+blender -b --python-exit-code 1 --python scripts/build-hero.py -- "$hero_tmp/motion.json" art/hero.blend "$hero_tmp/raw.glb" "$hero_tmp"
+gltf-transform resample "$hero_tmp/raw.glb" "$hero_tmp/clips.glb"
+gltf-transform resize "$hero_tmp/clips.glb" "$hero_tmp/resized.glb" --width 1024 --height 1024
+gltf-transform webp "$hero_tmp/resized.glb" "$hero_tmp/textures.glb" --quality 86
+gltf-transform meshopt "$hero_tmp/textures.glb" src/assets/hero.glb --level medium
 ```
+
+基础人体、衣服和发型来自 CC0 资产。来源与许可记录见[角色资产许可](public/licenses/character-assets.txt)。

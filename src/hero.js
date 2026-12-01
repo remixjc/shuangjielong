@@ -1,17 +1,12 @@
 import * as THREE from 'three'
 
-const ramp = new THREE.DataTexture(new Uint8Array([34, 91, 156, 235]), 4, 1, THREE.RedFormat)
-ramp.minFilter = ramp.magFilter = THREE.NearestFilter
-ramp.needsUpdate = true
-
-const accentMaterials = new Set(['Brow', 'EyeWhite', 'Iris', 'LipShade', 'Outline'])
-
-function heroMaterial(name, color) {
-  if (accentMaterials.has(name)) return new THREE.MeshBasicMaterial({ name, color })
-  if (name === 'Brass') return new THREE.MeshStandardMaterial({ name, color, metalness: .28, roughness: .45 })
-  return new THREE.MeshToonMaterial({ name, color, gradientMap: ramp })
+const outfits = {
+  player: { width: 1, size: 1 },
+  raider: { width: 1.06, size: 1.01, jacket: 0x873e49, skin: 0xc6997e, hair: 0x403734 },
+  striker: { width: .95, size: .97, jacket: 0x5d578b, skin: 0xe0af93, hair: 0x473637 },
+  bruiser: { width: 1.19, size: 1.09, jacket: 0x916146, skin: 0xb68c72, hair: 0x50443d },
+  boss: { width: 1.18, size: 1.23, jacket: 0x383244, skin: 0xcfac99, hair: 0x888589 }
 }
-
 export const idleDuration = 2.8
 export const runDuration = .6
 
@@ -22,21 +17,40 @@ export function heroClipName(move, face, swing) {
 
 const wrap = (value, length) => THREE.MathUtils.euclideanModulo(value, length)
 
-export async function loadHero() {
-  const [{ GLTFLoader }, { MeshoptDecoder }, { default: heroUrl }] = await Promise.all([
+export async function loadFighters() {
+  const [{ GLTFLoader }, { MeshoptDecoder }, { clone }, { default: heroUrl }] = await Promise.all([
     import('three/addons/loaders/GLTFLoader.js'),
     import('three/addons/libs/meshopt_decoder.module.js'),
+    import('three/addons/utils/SkeletonUtils.js'),
     import('./assets/hero.glb?url')
   ])
   const asset = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(heroUrl)
-  const root = asset.scene
+  const first = buildFighter('player', clone(asset.scene), asset.animations)
+  return type => type === 'player' ? first : buildFighter(type, clone(asset.scene))
+}
+
+function buildFighter(type, root, animations) {
+  const outfit = outfits[type]
+  const tied = type === 'player' || type === 'striker'
+  const coat = type === 'boss' || type === 'bruiser'
   const materials = new Map()
   root.traverse(object => {
     if (!object.isSkinnedMesh) return
     const { name } = object.material
-    if (!materials.has(name)) materials.set(name, heroMaterial(name, object.material.color))
+    if (name === (tied ? 'HairShort' : 'HairTied') || (coat ? name === 'FittedShirt' || name === 'ArmSkin' : name === 'Jacket') ||
+        (name === 'Sash' && type !== 'player')) {
+      object.visible = false
+      return
+    }
+    if (!materials.has(name)) {
+      const material = object.material.clone()
+      if (outfit.jacket && (name === 'Jacket' || name === 'FittedShirt')) material.color.setHex(outfit.jacket)
+      if (outfit.skin && (name === 'Skin' || name === 'ArmSkin')) material.color.setHex(outfit.skin)
+      if (outfit.hair && name.startsWith('Hair')) material.color.setHex(outfit.hair)
+      materials.set(name, material)
+    }
     object.material = materials.get(name)
-    // Animation moves the extremities outside their bind-pose bounds.
+    // The animated extremities move outside the bind-pose bounds.
     object.frustumCulled = false
   })
 
@@ -53,8 +67,12 @@ export async function loadHero() {
     hip: bone(`Thigh_${side}`), knee: bone(`Shin_${side}`), foot: bone(`Foot_${side}`)
   }))
   const loose = ['HairTie', 'Sash', 'Skirt_L', 'Skirt_R'].map(bone)
+  const hitMaterials = [coat ? 'Jacket' : 'FittedShirt', 'Skin', 'Trousers'].map(name => materials.get(name))
+  if (hitMaterials.some(material => !material)) throw new Error('Missing fighter materials')
+  const rig = { root, hips, chest, head, arms, legs, loose, size: outfit.size, width: outfit.width, hitMaterials }
+  if (!animations) return rig
   const mixer = new THREE.AnimationMixer(root)
-  const actions = new Map(asset.animations.map(clip => {
+  const actions = new Map(animations.map(clip => {
     const action = mixer.clipAction(clip).setLoop(THREE.LoopOnce, 1)
     action.clampWhenFinished = true
     action.setEffectiveWeight(0).play()
@@ -93,7 +111,5 @@ export async function loadHero() {
       }
     }
   }
-  const hitMaterials = ['Jacket', 'Sash', 'Jade', 'Skin', 'Trousers'].map(name => materials.get(name))
-  if (hitMaterials.some(material => !material)) throw new Error('Missing hero materials')
-  return { root, hips, chest, head, arms, legs, loose, size: 1, hitMaterials, applyClips }
+  return { ...rig, applyClips }
 }

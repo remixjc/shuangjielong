@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { makeAudio, makeEffects } from './effects.js'
 import { makeFighter } from './fighter.js'
-import { loadHero } from './hero.js'
+import { loadFighters } from './hero.js'
 import { heavy, lightChain } from './moves.js'
 import { BACK_LANE, createStage, FRONT_LANE, LEFT_EDGE, makeRain, SECTOR_ENDS } from './stage.js'
 import '@fontsource/barlow-condensed/latin-700.css'
@@ -89,7 +89,7 @@ async function createGame() {
   scene.background = new THREE.Color(0x18263c)
   scene.fog = new THREE.FogExp2(0x233147, .033)
   camera = new THREE.PerspectiveCamera(38, 1, .1, 100)
-  scene.add(new THREE.HemisphereLight(0xb2d7ff, 0x4a3440, 2.2))
+  scene.add(new THREE.HemisphereLight(0xc5d9ff, 0x50413f, 1.65))
 
   const moon = new THREE.DirectionalLight(0x91bfff, 2.02)
   moon.position.set(-4, 9, -5)
@@ -100,19 +100,19 @@ async function createGame() {
   const fill = new THREE.DirectionalLight(0xffcfb8, 1.06)
   fill.position.set(5, 3, 7)
   scene.add(fill)
-  keyLight = new THREE.PointLight(0x86e4fa, 25, 12, 2)
+  keyLight = new THREE.PointLight(0xffddbf, 19, 12, 2)
   keyLight.position.set(-2, 3.5, 3.5)
   scene.add(keyLight)
 
-  const hero = await loadHero().catch(error => {
-    console.warn('Using the built-in hero after asset loading failed.', error)
+  const buildModel = await loadFighters().catch(error => {
+    console.warn('Using the built-in hero and opponents after asset loading failed.', error)
   })
   if (renderer.getContext().isContextLost()) return
   stage = createStage(scene, renderer)
   rain = makeRain(scene)
   effects = makeEffects(scene, stage.glow)
-  player = makeActor('player', -3.5, .25, .9, hero)
-  opponents = zones.map(zone => zone.opponents.map(([type, x, z], i) => makeActor(type, x, z, 1.2 + i * 1.84)))
+  player = makeActor('player', -3.5, .25, .9, buildModel?.('player'))
+  opponents = zones.map(zone => zone.opponents.map(([type, x, z], i) => makeActor(type, x, z, 1.2 + i * 1.84, buildModel?.(type))))
   let previousWidth = 0
   let previousHeight = 0
   const resize = () => {

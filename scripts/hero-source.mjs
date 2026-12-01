@@ -9,22 +9,11 @@ const output = process.argv[2]
 if (!output) throw new Error('Usage: node scripts/hero-source.mjs /path/to/hero.json')
 
 const rig = buildFighterModel('player')
+for (const { arm } of rig.arms) arm.position.x *= .865
 rig.root.updateMatrixWorld(true)
 const bones = []
-const meshes = []
-const materialNames = new Set()
 rig.root.traverse(object => {
   if (object.isGroup && object !== rig.root && object.name) bones.push(object)
-  if (!object.isMesh) return
-  let bone = object.parent
-  while (!bone.name) bone = bone.parent
-  const { geometry, material } = object
-  materialNames.add(material)
-  meshes.push({
-    bone: bone.name, material: material.name, positions: [...geometry.attributes.position.array],
-    normals: [...geometry.attributes.normal.array], triangles: [...geometry.index.array],
-    matrix: object.matrixWorld.toArray()
-  })
 })
 
 function parentOf(bone) {
@@ -81,6 +70,18 @@ for (const face of [-1, 1]) {
   for (const mode of ['idle', 'intro']) {
     capture(heroClipName(mode, face), idleDuration, (_, time) => {
       fighter.pose(actor, time, .25, mode === 'intro' ? 0 : undefined)
+      if (mode === 'intro') {
+        const lead = actor.face > 0 ? 0 : 1
+        const sway = Math.sin(time * Math.PI * 2 / idleDuration)
+        const front = rig.arms[lead]
+        const back = rig.arms[1 - lead]
+        front.arm.rotation.x = -.67 + sway * .045
+        front.elbow.rotation.x = -1.29 - sway * .05
+        back.arm.rotation.x = -.29 + sway * .07
+        back.elbow.rotation.x = -.98 - sway * .035
+        rig.head.rotation.x = -.12 + sway * .022
+        rig.chest.rotation.x *= .58
+      }
     }, true)
   }
   actor.vx = face * 6
@@ -101,5 +102,4 @@ for (const face of [-1, 1]) {
   }
 }
 
-const materials = [...materialNames].map(({ name, color }) => ({ name, color: color.toArray() }))
-writeFileSync(output, JSON.stringify({ fps, bones: restBones, meshes, materials, clips }))
+writeFileSync(output, JSON.stringify({ fps, bones: restBones, clips }))

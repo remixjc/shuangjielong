@@ -109,7 +109,7 @@ function groundHeight(root, hips, legs) {
 }
 
 export function makeFighter(scene, glow, type, rig = buildFighterModel(type)) {
-  const { root, hips, chest, head, arms, legs, loose, size, hitMaterials } = rig
+  const { root, hips, chest, head, arms, legs, loose, size, width = 1, hitMaterials } = rig
   root.rotation.order = 'YXZ'
   scene.add(root)
 
@@ -212,7 +212,7 @@ export function makeFighter(scene, glow, type, rig = buildFighterModel(type)) {
     root.rotation.z = roll
     const remaining = actor.dead ? Math.max(.01, 1 - Math.max(0, actor.deadTime - .75) * 2.2) : 1
     const scale = size * remaining
-    root.scale.setScalar(scale)
+    root.scale.set(scale * width, scale, scale)
     const groundedY = .023 - groundHeight(root, hips, legs) * scale
     root.position.set(actor.x + sway, lerp(groundedY, .27, fall), actor.z)
     shadow.position.x = actor.x + sway * .62

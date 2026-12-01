@@ -6,7 +6,11 @@ from pathlib import Path
 import bpy
 from mathutils import Matrix, Quaternion, Vector
 
-source, blend_path, glb_path = (Path(path).resolve() for path in sys.argv[sys.argv.index("--") + 1:])
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fit_character import fit_character
+
+source, blend_path, glb_path, asset_directory = (Path(path).resolve() for path in sys.argv[sys.argv.index("--") + 1:])
 data = json.loads(source.read_text())
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
@@ -31,69 +35,7 @@ bpy.ops.object.mode_set(mode="OBJECT")
 rig.show_in_front = True
 armature.display_type = "OCTAHEDRAL"
 
-materials = {}
-for entry in data["materials"]:
-    name, color = entry["name"], (*entry["color"], 1)
-    material = bpy.data.materials.new(name)
-    material.diffuse_color = color
-    material.use_backface_culling = True
-    material.use_nodes = True
-    shader = material.node_tree.nodes.get("Principled BSDF")
-    shader.inputs["Base Color"].default_value = color
-    shader.inputs["Roughness"].default_value = .46 if name in {"Brass", "HairSheen"} else .84
-    shader.inputs["Metallic"].default_value = .28 if name == "Brass" else 0
-    materials[name] = material
-
-# Keep the web mesh to one primitive per material across the whole character.
-positions, normals, faces, slots, weights = [], [], [], [], []
-joints = {joint["name"]: joint for joint in data["bones"]}
-material_slots = {name: i for i, name in enumerate(materials)}
-def weight_at(bone, material, y):
-    for side in ("_L", "_R"):
-        for surface, upper, lower, reach in (
-            ("Skin", "UpperArm", "Forearm", .055),
-            ("Trousers", "Thigh", "Shin", .075)
-        ):
-            top, bottom = upper + side, lower + side
-            if material == surface and bone in (top, bottom):
-                hinge = joints[bottom]["position"][1]
-                t = min(1, max(0, .5 + (y - hinge) / (2 * reach)))
-                return ((top, t), (bottom, 1 - t))
-    return ((bone, 1),)
-
-for part in data["meshes"]:
-    matrix = Matrix([part["matrix"][i::4] for i in range(4)])
-    normal_matrix = (to_blender @ matrix).to_3x3().inverted().transposed()
-    offset = len(positions)
-    inside_out = part["material"] == "Outline"
-    for i in range(0, len(part["positions"]), 3):
-        point = matrix @ Vector(part["positions"][i:i + 3])
-        positions.append(to_blender @ point)
-        normal = (normal_matrix @ Vector(part["normals"][i:i + 3])).normalized()
-        normals.append(-normal if inside_out else normal)
-        weights.append(weight_at(part["bone"], part["material"], point.y))
-    for i in range(0, len(part["triangles"]), 3):
-        triangle = tuple(offset + n for n in part["triangles"][i:i + 3])
-        faces.append(triangle[::-1] if inside_out else triangle)
-        slots.append(material_slots[part["material"]])
-
-mesh = bpy.data.meshes.new("Jade fighter mesh")
-mesh.from_pydata(positions, [], faces)
-for material in materials.values():
-    mesh.materials.append(material)
-mesh.polygons.foreach_set("material_index", slots)
-mesh.polygons.foreach_set("use_smooth", [True] * len(faces))
-mesh.normals_split_custom_set_from_vertices(normals)
-
-body = bpy.data.objects.new("Jade fighter", mesh)
-scene.collection.objects.link(body)
-groups = {name: body.vertex_groups.new(name=name) for name in joints}
-for i, influences in enumerate(weights):
-    for name, weight in influences:
-        if weight > 0:
-            groups[name].add([i], weight, "REPLACE")
-modifier = body.modifiers.new("Hero skin", "ARMATURE")
-modifier.object = rig
+fit_character(asset_directory, rig)
 
 animation = rig.animation_data_create()
 bones = [rig.pose.bones[joint["name"]] for joint in data["bones"]]
@@ -156,9 +98,10 @@ for screen in bpy.data.screens:
             space.region_3d.view_distance = 5.8
 
 bpy.context.preferences.filepaths.save_version = 0
+bpy.ops.file.pack_all()
 bpy.ops.wm.save_as_mainfile(filepath=str(blend_path), compress=True)
 bpy.ops.export_scene.gltf(
     filepath=str(glb_path), export_format="GLB",
     export_animation_mode="NLA_TRACKS", export_force_sampling=False,
-    export_frame_range=False, export_yup=True, export_extras=False
+    export_frame_range=False, export_yup=True, export_extras=False, export_tangents=True
 )
