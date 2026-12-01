@@ -25,20 +25,20 @@ npm run dev
 
 `npm run build` 生成静态产物 `dist/`，`npm run preview` 在本地预览构建结果。
 
-场景由 Three.js 生成。主角和对手共享从 Blender 导出的蒙皮网格、骨骼和贴图，浏览器内生成角色的配色与比例变体。音效由 Web Audio 合成。支持 WebGL 2 的现代浏览器可直接运行。页面使用 SIL Open Font License 授权的 Barlow Condensed 字体。
+场景由 Three.js 生成。主角、三类敌人与 Boss 共用 Blender 骨架，各有独立的脸部、发型、服装与护甲网格。音效由 Web Audio 合成。支持 WebGL 2 的现代浏览器可直接运行。页面使用 SIL Open Font License 授权的 Barlow Condensed 字体。
 
 视觉、控制和响应式布局见[设计规范](docs/design-spec.md)。推送到 `main` 后，GitHub Actions 构建并发布到 GitHub Pages。
 
 ## 编辑角色
 
-[Blender 源文件](art/hero.blend)包含游戏骨架、蒙皮网格、贴图与主角动作。直接编辑时，使用 glTF 2.0 的 NLA Tracks 模式导出，并保留骨骼、材质和动作名称。
+[Blender 源文件](art/hero.blend)包含五名角色的蒙皮网格、贴图、共用骨架和主角动作。文件默认显示主角的护手姿势。可在大纲视图中切换 `Ember Scout`、`Jade Duelist`、`Foundry Sentinel` 和 `Dusk Regent` 集合。手动导出时，先清除预览用的活动动作，再以 glTF 2.0 的 NLA Tracks 模式导出整个场景，启用 Custom Properties 以保留角色标记。[主角渲染](art/hero-preview.webp) · [敌人与 Boss 渲染](art/rivals-preview.webp)
 
 从源网格重新生成时，准备 Blender 5.2 和 glTF Transform CLI，然后运行：
 
 ```sh
 hero_tmp="$(mktemp -d)"
 hero_source="https://raw.githubusercontent.com/kblood/CharacterCreator/852e48f316b90a0937234886630e4fb4cdfd1f78/output"
-for asset in base_body clothing_jacket clothing_tshirt clothing_jeans clothing_boots hair_ponytail01 hair_short04; do
+for asset in base_body clothing_jeans clothing_boots; do
   curl -fsSL "$hero_source/$asset.glb" -o "$hero_tmp/$asset.glb"
 done
 node scripts/hero-source.mjs "$hero_tmp/motion.json"
@@ -49,4 +49,4 @@ gltf-transform webp "$hero_tmp/resized.glb" "$hero_tmp/textures.glb" --quality 8
 gltf-transform meshopt "$hero_tmp/textures.glb" src/assets/hero.glb --level medium
 ```
 
-基础人体、衣服和发型来自 CC0 资产。来源与许可记录见[角色资产许可](public/licenses/character-assets.txt)。
+主角的基础人体、长裤和靴子来自 CC0 资产。来源与许可记录见[角色资产许可](public/licenses/character-assets.txt)。

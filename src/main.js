@@ -4,10 +4,6 @@ import { makeFighter } from './fighter.js'
 import { loadFighters } from './hero.js'
 import { heavy, lightChain } from './moves.js'
 import { BACK_LANE, createStage, FRONT_LANE, LEFT_EDGE, makeRain, SECTOR_ENDS } from './stage.js'
-import '@fontsource/barlow-condensed/latin-700.css'
-import '@fontsource/barlow-condensed/latin-800.css'
-import '@fontsource/barlow-condensed/latin-900-italic.css'
-import './style.css'
 
 const ui = Object.fromEntries([
   'view', 'cabinet', 'intro', 'start', 'sound', 'fullscreen', 'hud', 'hp-value', 'hp-bar', 'zone-label', 'zone-steps',
@@ -80,7 +76,7 @@ function resetActor(actor, x, z) {
   })
 }
 
-async function createGame() {
+export async function createGame(report) {
   renderer = new THREE.WebGLRenderer({ canvas: ui.view, antialias: true, powerPreference: 'high-performance' })
   renderer.setPixelRatio(Math.min(devicePixelRatio, matchMedia('(pointer: coarse)').matches ? 1.4 : 1.7))
   renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -104,10 +100,14 @@ async function createGame() {
   keyLight.position.set(-2, 3.5, 3.5)
   scene.add(keyLight)
 
-  const buildModel = await loadFighters().catch(error => {
+  report('download')
+  const buildModel = await loadFighters(transfer => report('download', transfer)).catch(error => {
     console.warn('Using the built-in hero and opponents after asset loading failed.', error)
   })
-  if (renderer.getContext().isContextLost()) return
+  report('stage')
+  // Paint the preparation state before synchronous scene setup and the first draw.
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  if (renderer.getContext().isContextLost()) throw new Error('WebGL context lost during startup')
   stage = createStage(scene, renderer)
   rain = makeRain(scene)
   effects = makeEffects(scene, stage.glow)
@@ -130,7 +130,7 @@ async function createGame() {
   new ResizeObserver(resize).observe(ui.view)
   titleScreen()
   resize()
-  ui.start.disabled = false
+  if (renderer.getContext().isContextLost()) throw new Error('WebGL context lost on the first frame')
   let previous = performance.now()
   function frame(now) {
     pendingRender = requestAnimationFrame(frame)
@@ -140,6 +140,7 @@ async function createGame() {
     render(dt)
   }
   pendingRender = requestAnimationFrame(frame)
+  return Boolean(buildModel)
 }
 
 function updateCamera(dt) {
@@ -724,14 +725,10 @@ for (const button of ui.touch.querySelectorAll('button')) {
 ui.view.addEventListener('webglcontextlost', event => {
   event.preventDefault()
   cancelAnimationFrame(pendingRender)
+  if (ui.cabinet.hasAttribute('data-boot')) return
   if (mode === 'playing') togglePause()
   ui.loadError.textContent = '3D 画面已中断，请重新加载页面。'
   ui.loadError.hidden = false
   ui.start.disabled = true
   ui.modalAction.disabled = true
-})
-
-createGame().catch(error => {
-  console.error(error)
-  ui.loadError.hidden = false
 })

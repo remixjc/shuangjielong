@@ -7,13 +7,9 @@ import bpy
 from mathutils import Matrix, Quaternion, Vector
 
 ASSETS = {
-    "base_body.glb": {"Body", "Eyebrows", "Eyelashes", "Eyes"},
-    "clothing_jacket.glb": {"Cloth_jacket"},
-    "clothing_tshirt.glb": {"Cloth_tshirt"},
+    "base_body.glb": {"Body", "Eyebrows"},
     "clothing_jeans.glb": {"Cloth_jeans"},
     "clothing_boots.glb": {"Cloth_boots"},
-    "hair_ponytail01.glb": {"Hair_ponytail01"},
-    "hair_short04.glb": {"Hair_short04"},
 }
 STATURE = 1.76
 FACE = {
@@ -31,16 +27,9 @@ SHAPES = {
 
 MATERIALS = {
     "Skin": ("Skin", (.81, .49, .34), .63, 0),
-    "Iris": ("Iris", (.27, .14, .085), .29, 0),
-    "Eye": ("Sclera", (.73, .69, .65), .43, 0),
     "Eyebrow": ("Eyebrow", (.08, .065, .057), .79, 0),
-    "Eyelash": ("Eyelash", (.067, .055, .047), .68, 0),
-    "Cloth_jacket": ("Jacket", (.066, .205, .18), .71, 0),
-    "Cloth_tshirt": ("FittedShirt", (.067, .19, .157), .86, 0),
     "Cloth_jeans": ("Trousers", (.061, .075, .079), .86, 0),
     "Cloth_boots": ("Boots", (.086, .072, .062), .68, 0),
-    "Hair_ponytail01": ("HairTied", (.079, .067, .06), .56, 0),
-    "Hair_short04": ("HairShort", (.073, .062, .053), .58, 0),
 }
 
 def import_parts(asset_directory):
@@ -184,53 +173,27 @@ def hide_covered_faces(obj, mesh, original, influence_names):
     work = bmesh.new()
     work.from_mesh(mesh)
     work.faces.ensure_lookup_table()
-    remove = []
-    for face in work.faces:
-        coordinates = [original[v.index] for v in face.verts]
-        if obj.name == "Body":
-            # The hidden torso, arms and legs do not need rendering under the clothes.
+    if obj.name == "Body":
+        # Remove skin covered by the hero's torso and trousers.
+        remove = []
+        for face in work.faces:
             visible = all(
-                p.z > 1.475 or (p.z > 1.386 and abs(p.x) < .109) or (
-                    abs(p.x) > .23 and any(
-                        name.startswith(("upperarm", "lowerarm", "hand", "thumb", "index", "middle", "ring", "pinky"))
-                        for name in influence_names[v.index]
-                    )
-                )
-                for p, v in zip(coordinates, face.verts)
+                original[v.index].z > 1.475 or
+                (original[v.index].z > 1.386 and abs(original[v.index].x) < .109) or
+                (abs(original[v.index].x) > .23 and any(
+                    name.startswith(("upperarm", "lowerarm", "hand", "thumb", "index", "middle", "ring", "pinky"))
+                    for name in influence_names[v.index]
+                ))
+                for v in face.verts
             )
             if not visible:
                 remove.append(face)
-        elif obj.name == "Eyes" and any(word in mesh.materials[face.material_index].name for word in ("Cornea", "Occlusion")):
-            remove.append(face)
-    bmesh.ops.delete(work, geom=remove, context="FACES")
-    if obj.name in {"Cloth_jacket", "Cloth_tshirt", "Cloth_jeans"}:
+        bmesh.ops.delete(work, geom=remove, context="FACES")
+    if obj.name == "Cloth_jeans":
         bmesh.ops.remove_doubles(work, verts=list(work.verts), dist=.0001)
     work.to_mesh(mesh)
     work.free()
 
-def garment_weights(names, coordinate, transforms):
-    shoulder = max(0, min(1, (abs(coordinate.x) - .125) / .108))
-    shoulder = shoulder * shoulder * (3 - 2 * shoulder)
-    if shoulder == 0 and coordinate.z > 1.04:
-        return {"spine_03": 1}
-    if not any(name.startswith(("upperarm_", "lowerarm_")) for name in names):
-        return names
-    normalized = defaultdict(float)
-    side = "l" if coordinate.x > 0 else "r"
-    for name, value in names.items():
-        if name == "clavicle_" + side:
-            name = "upperarm_" + side
-        if name in transforms and name.startswith(("upperarm_", "lowerarm_")):
-            normalized[name] += value
-        else:
-            normalized["spine_03"] += value
-    arm = sum(value for name, value in normalized.items() if name != "spine_03")
-    if arm:
-        return {
-            **{name: shoulder * value / arm for name, value in normalized.items() if name != "spine_03"},
-            "spine_03": 1 - shoulder,
-        }
-    return names
 
 def finish_object(obj, source, rig, targets, gloves):
     depsgraph = bpy.context.evaluated_depsgraph_get()
@@ -246,19 +209,13 @@ def finish_object(obj, source, rig, targets, gloves):
                     co += (key_mesh.key_blocks[name].data[v.index].co - v.co) * amount
         rest.append(co)
     transforms, torso = fit_transforms(source, targets)
-    if obj.name == "Eyes":
-        front = Matrix.Translation((0, -.010, -.001))
-        transforms["head"] = ("Head", front @ transforms["head"][1])
-    if obj.name in {"Hair_ponytail01", "Hair_short04"}:
-        outer = Matrix.Translation((0, -.002, .007))
-        transforms["head"] = ("Head", outer @ transforms["head"][1])
     original_names = [group.name for group in obj.vertex_groups]
     mapped_weights = []
     source_weights = []
     for vertex in mesh.vertices:
         original = obj.data.vertices[vertex.index]
         coordinate = obj.matrix_world @ vertex.co
-        if obj.name in {"Body", "Eyebrows", "Eyelashes", "Eyes"} and coordinate.y < -.087:
+        if obj.name in {"Body", "Eyebrows"} and coordinate.y < -.087:
             influence = math.exp(-((coordinate.z - 1.548) / .038) ** 2 - ((abs(coordinate.x) - .032) / .032) ** 2)
             coordinate.z += (coordinate.z - 1.548) * influence * .37
         fit = Vector()
@@ -266,28 +223,20 @@ def finish_object(obj, source, rig, targets, gloves):
         weights = defaultdict(float)
         source_weights.append([original_names[group.group] for group in original.groups if group.weight > .15])
         weighted = {original_names[group.group]: group.weight for group in original.groups if group.weight >= .001}
-        if obj.name in {"Cloth_jacket", "Cloth_tshirt"}:
-            weighted = garment_weights(weighted, rest[vertex.index], transforms)
         for name, weight in weighted.items():
             if name not in transforms:
                 continue
             dest, matrix = transforms[name]
-            if obj.name in {"Cloth_jacket", "Cloth_tshirt"} and dest.startswith(("Thigh", "Shin", "Foot")):
-                dest, matrix = "Pelvis", torso
             fit += (matrix @ coordinate) * weight
             weights[dest] += weight
             total += weight
         vertex.co = fit / total if total else torso @ coordinate
-        if obj.name in {"Cloth_jacket", "Cloth_tshirt"}:
-            upper_torso = max(0, min(1, (.255 - abs(rest[vertex.index].x)) / .1))
-            vertex.co.y *= 1 - .17 * upper_torso
         mapped_weights.append({name: weight / total for name, weight in weights.items()} if total else {"Spine": 1})
 
     # Store the new skin in a deform layer before removing covered faces.
     result = bpy.data.objects.new({
-        "Body": "Face and arms", "Cloth_jacket": "Waxed jacket", "Cloth_tshirt": "Cotton shirt",
+        "Body": "Face and arms",
         "Cloth_jeans": "Work trousers", "Cloth_boots": "Leather boots",
-        "Hair_ponytail01": "HeroHair", "Hair_short04": "RivalHair",
     }.get(obj.name, obj.name + " fitted"), mesh)
     bpy.context.scene.collection.objects.link(result)
     groups = {name: result.vertex_groups.new(name=name) for name in targets}
@@ -312,7 +261,7 @@ def finish_object(obj, source, rig, targets, gloves):
         face.use_smooth = True
     if mesh.has_custom_normals:
         mesh.normals_split_custom_set([(0, 0, 0)] * len(mesh.loops))
-    if obj.name in {"Cloth_jacket", "Cloth_tshirt", "Cloth_jeans"}:
+    if obj.name == "Cloth_jeans":
         smoothing = result.modifiers.new("Even fabric folds", "SMOOTH")
         smoothing.factor = .35
         smoothing.iterations = 2
@@ -321,37 +270,6 @@ def finish_object(obj, source, rig, targets, gloves):
     deform = result.modifiers.new("Fighter weights", "ARMATURE")
     deform.object = rig
     return result
-
-def sash_strip(rig, pivot):
-    vertices, faces, coords = [], [], []
-    for i in range(14):
-        t = i / 13
-        x = -.37 * t
-        y = .45 * t
-        z = .015 + .13 * math.sin(t * math.pi) - .3 * t
-        width = (.09 - .055 * t) * (1 - .36 * t**5)
-        for j in range(5):
-            w = j / 4 - .5
-            offset = Vector((x + width * w, y + .033 * math.sin(9 * t + w * 2), z + .024 * math.cos(w * 5 + t * 3)))
-            vertices.append(pivot + offset)
-            coords.append((j / 4, t))
-            if i and j:
-                idx = i * 5 + j
-                faces.append((idx - 6, idx - 5, idx, idx - 1))
-    mesh = bpy.data.meshes.new("Hip sash")
-    mesh.from_pydata(vertices, [], faces)
-    material = solid_material("Sash", (.37, .05, .032), .85)
-    material.use_backface_culling = False
-    mesh.materials.append(material)
-    uv = mesh.uv_layers.new()
-    for loop in mesh.loops:
-        uv.data[loop.index].uv = coords[loop.vertex_index]
-    for face in mesh.polygons:
-        face.use_smooth = True
-    cloth = bpy.data.objects.new("Red sash", mesh)
-    bpy.context.scene.collection.objects.link(cloth)
-    cloth.vertex_groups.new(name="Sash").add(list(range(len(vertices))), 1.0, "REPLACE")
-    cloth.modifiers.new("Fighter weights", "ARMATURE").object = rig
 
 def solid_material(name, color, roughness):
     mat = bpy.data.materials.new(name)
@@ -376,5 +294,4 @@ def fit_character(asset_directory, rig):
         bpy.data.objects.remove(obj, do_unlink=True)
     for obj in temporary:
         bpy.data.objects.remove(obj, do_unlink=True)
-    sash_strip(rig, targets["Sash"])
     bpy.data.orphans_purge(do_local_ids=True, do_linked_ids=False, do_recursive=True)

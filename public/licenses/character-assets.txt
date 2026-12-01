@@ -3,8 +3,8 @@ Character base mesh and material sources
 Upstream asset files: CharacterCreator, commit 852e48f316b90a0937234886630e4fb4cdfd1f78
 https://github.com/kblood/CharacterCreator/tree/852e48f316b90a0937234886630e4fb4cdfd1f78/output
 
-Files used: base_body.glb, clothing_jacket.glb, clothing_tshirt.glb,
-clothing_jeans.glb, clothing_boots.glb, hair_ponytail01.glb, hair_short04.glb.
+Files used for the player character: base_body.glb, clothing_jeans.glb,
+clothing_boots.glb.
 The upstream project releases these generated assets under CC0 1.0 Universal.
 https://github.com/kblood/CharacterCreator/blob/852e48f316b90a0937234886630e4fb4cdfd1f78/LICENSE-NOTES.md
 

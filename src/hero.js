@@ -1,11 +1,11 @@
 import * as THREE from 'three'
 
 const outfits = {
-  player: { width: 1, size: 1 },
-  raider: { width: 1.06, size: 1.01, jacket: 0x873e49, skin: 0xc6997e, hair: 0x403734 },
-  striker: { width: .95, size: .97, jacket: 0x5d578b, skin: 0xe0af93, hair: 0x473637 },
-  bruiser: { width: 1.19, size: 1.09, jacket: 0x916146, skin: 0xb68c72, hair: 0x50443d },
-  boss: { width: 1.18, size: 1.23, jacket: 0x383244, skin: 0xcfac99, hair: 0x888589 }
+  player: { wardrobe: 'hero', width: 1, size: 1, hit: ['Hero Midnight twill', 'Skin', 'Trousers'] },
+  raider: { wardrobe: 'raider', width: 1.06, size: 1.01, hit: ['Ember Scout Twill', 'Ember Scout Skin', 'Ember Scout Leather'] },
+  striker: { wardrobe: 'striker', width: .95, size: .97, hit: ['Jade Duelist Twill', 'Jade Duelist Skin', 'Jade Duelist Plate'] },
+  bruiser: { wardrobe: 'bruiser', width: 1.19, size: 1.09, hit: ['Foundry Sentinel Plate', 'Foundry Sentinel Skin', 'Foundry Sentinel Leather'] },
+  boss: { wardrobe: 'boss', width: 1.18, size: 1.23, hit: ['Dusk Regent Plate', 'Dusk Regent Skin', 'Dusk Regent Twill'] }
 }
 export const idleDuration = 2.8
 export const runDuration = .6
@@ -17,39 +17,34 @@ export function heroClipName(move, face, swing) {
 
 const wrap = (value, length) => THREE.MathUtils.euclideanModulo(value, length)
 
-export async function loadFighters() {
+export async function loadFighters(onProgress) {
   const [{ GLTFLoader }, { MeshoptDecoder }, { clone }, { default: heroUrl }] = await Promise.all([
     import('three/addons/loaders/GLTFLoader.js'),
     import('three/addons/libs/meshopt_decoder.module.js'),
     import('three/addons/utils/SkeletonUtils.js'),
     import('./assets/hero.glb?url')
   ])
-  const asset = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(heroUrl)
+  const asset = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(heroUrl, onProgress)
   const first = buildFighter('player', clone(asset.scene), asset.animations)
   return type => type === 'player' ? first : buildFighter(type, clone(asset.scene))
 }
 
 function buildFighter(type, root, animations) {
   const outfit = outfits[type]
-  const tied = type === 'player' || type === 'striker'
-  const coat = type === 'boss' || type === 'bruiser'
-  const materials = new Map()
+  const hitMaterials = new Map()
+  const otherWardrobes = []
+  root.traverse(object => {
+    const { wardrobe } = object.userData
+    if (wardrobe && wardrobe !== outfit.wardrobe) otherWardrobes.push(object)
+  })
+  for (const object of otherWardrobes) object.removeFromParent()
   root.traverse(object => {
     if (!object.isSkinnedMesh) return
     const { name } = object.material
-    if (name === (tied ? 'HairShort' : 'HairTied') || (coat ? name === 'FittedShirt' || name === 'ArmSkin' : name === 'Jacket') ||
-        (name === 'Sash' && type !== 'player')) {
-      object.visible = false
-      return
+    if (outfit.hit.includes(name)) {
+      if (!hitMaterials.has(name)) hitMaterials.set(name, object.material.clone())
+      object.material = hitMaterials.get(name)
     }
-    if (!materials.has(name)) {
-      const material = object.material.clone()
-      if (outfit.jacket && (name === 'Jacket' || name === 'FittedShirt')) material.color.setHex(outfit.jacket)
-      if (outfit.skin && (name === 'Skin' || name === 'ArmSkin')) material.color.setHex(outfit.skin)
-      if (outfit.hair && name.startsWith('Hair')) material.color.setHex(outfit.hair)
-      materials.set(name, material)
-    }
-    object.material = materials.get(name)
     // The animated extremities move outside the bind-pose bounds.
     object.frustumCulled = false
   })
@@ -67,9 +62,8 @@ function buildFighter(type, root, animations) {
     hip: bone(`Thigh_${side}`), knee: bone(`Shin_${side}`), foot: bone(`Foot_${side}`)
   }))
   const loose = ['HairTie', 'Sash', 'Skirt_L', 'Skirt_R'].map(bone)
-  const hitMaterials = [coat ? 'Jacket' : 'FittedShirt', 'Skin', 'Trousers'].map(name => materials.get(name))
-  if (hitMaterials.some(material => !material)) throw new Error('Missing fighter materials')
-  const rig = { root, hips, chest, head, arms, legs, loose, size: outfit.size, width: outfit.width, hitMaterials }
+  if (hitMaterials.size !== outfit.hit.length) throw new Error(`Missing fighter materials: ${type}`)
+  const rig = { root, hips, chest, head, arms, legs, loose, size: outfit.size, width: outfit.width, hitMaterials: [...hitMaterials.values()] }
   if (!animations) return rig
   const mixer = new THREE.AnimationMixer(root)
   const actions = new Map(animations.map(clip => {

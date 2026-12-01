@@ -26,7 +26,7 @@
       </header>
 
       <main>
-        <section class="cabinet" id="cabinet" aria-label="霓虹破阵游戏">
+        <section class="cabinet" id="cabinet" aria-label="霓虹破阵游戏" data-boot>
           <canvas id="view" aria-hidden="true"></canvas>
           <div class="vignette" aria-hidden="true"></div>
 
@@ -60,10 +60,26 @@
               <p class="stage-tag"><span>STAGE 01</span> 雨夜码头</p>
               <h1><span>NEON</span><em>BREAKER<span class="title-period">.</span></em></h1>
               <p class="intro-subtitle">霓虹破阵</p>
-              <button type="button" class="primary" id="start" disabled>
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 12 7-12 7z"/></svg>
-                <span>开始战斗</span>
-              </button>
+              <div class="intro-action">
+                <div class="boot-status" id="boot-status">
+                  <div class="boot-label">
+                    <span id="boot-phase" role="status">正在启动游戏</span>
+                    <span class="boot-percent" id="boot-percent" aria-hidden="true"></span>
+                  </div>
+                  <div class="boot-track" id="boot-progress" role="progressbar" aria-label="游戏资源加载进度"><span></span></div>
+                </div>
+                <div class="boot-failure" id="boot-failure" hidden>
+                  <p role="alert" id="boot-message"></p>
+                  <a class="primary" href="./">重新加载</a>
+                </div>
+                <div class="intro-ready" id="intro-ready" hidden>
+                  <button type="button" class="primary" id="start" disabled>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 12 7-12 7z"/></svg>
+                    <span>开始战斗</span>
+                  </button>
+                  <p class="boot-note" id="boot-note" hidden>已启用备用模型，可以开始战斗。</p>
+                </div>
+              </div>
             </div>
             <div class="intro-hint" aria-hidden="true"><span></span> 港区 07</div>
           </div>
@@ -106,6 +122,6 @@
         </div>
       </main>
     </div>
-    <script type="module" src="./src/main.js"></script>
+    <script type="module" src="./src/boot.js"></script>
   </body>
 </html>
