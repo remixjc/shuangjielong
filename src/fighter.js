@@ -211,7 +211,7 @@ export function makeFighter(scene, glow, type, rig = buildFighterModel(type)) {
     root.rotation.y = portrait ? yaw : lerp(root.rotation.y, yaw, 1 - Math.exp(-24 * dt))
     root.rotation.z = roll
     const remaining = actor.dead ? Math.max(.01, 1 - Math.max(0, actor.deadTime - .75) * 2.2) : 1
-    const scale = size * remaining * (portrait ? 1.33 : 1)
+    const scale = size * remaining
     root.scale.setScalar(scale)
     const groundedY = .023 - groundHeight(root, hips, legs) * scale
     root.position.set(actor.x + sway, lerp(groundedY, .27, fall), actor.z)

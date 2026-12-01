@@ -56,6 +56,8 @@ let calloutTime = 0
 let endDelay = 0
 let hitStop = 0
 let shake = 0
+let cameraImpact = 0
+let introMix = 1
 let queuedAction = null
 let queueTime = 0
 let lightStep = 0
@@ -84,18 +86,18 @@ async function createGame() {
   renderer.toneMapping = THREE.ACESFilmicToneMapping
   renderer.toneMappingExposure = 1.16
   scene = new THREE.Scene()
-  scene.background = new THREE.Color(0x202b41)
-  scene.fog = new THREE.FogExp2(0x293449, .029)
+  scene.background = new THREE.Color(0x18263c)
+  scene.fog = new THREE.FogExp2(0x233147, .033)
   camera = new THREE.PerspectiveCamera(38, 1, .1, 100)
   scene.add(new THREE.HemisphereLight(0xb2d7ff, 0x4a3440, 2.2))
 
   const moon = new THREE.DirectionalLight(0x91bfff, 2.02)
   moon.position.set(-4, 9, -5)
   scene.add(moon)
-  const rim = new THREE.DirectionalLight(0x78e9ff, 1.52)
+  const rim = new THREE.DirectionalLight(0x5bbdff, 1.95)
   rim.position.set(7, 3.6, -2.4)
   scene.add(rim)
-  const fill = new THREE.DirectionalLight(0xffc2a4, .88)
+  const fill = new THREE.DirectionalLight(0xffcfb8, 1.06)
   fill.position.set(5, 3, 7)
   scene.add(fill)
   keyLight = new THREE.PointLight(0x86e4fa, 25, 12, 2)
@@ -106,20 +108,23 @@ async function createGame() {
     console.warn('Using the built-in hero after asset loading failed.', error)
   })
   if (renderer.getContext().isContextLost()) return
-  stage = createStage(scene)
+  stage = createStage(scene, renderer)
   rain = makeRain(scene)
   effects = makeEffects(scene, stage.glow)
   player = makeActor('player', -3.5, .25, .9, hero)
   opponents = zones.map(zone => zone.opponents.map(([type, x, z], i) => makeActor(type, x, z, 1.2 + i * 1.84)))
+  let previousWidth = 0
+  let previousHeight = 0
   const resize = () => {
     const width = ui.view.clientWidth
     const height = ui.view.clientHeight
-    if (!width || !height) return
+    if (!width || !height || (width === previousWidth && height === previousHeight)) return
+    previousWidth = width
+    previousHeight = height
     renderer.setSize(width, height, false)
     camera.aspect = width / height
-    camera.fov = camera.aspect < .93 ? 43 : camera.aspect < 1.35 ? 42 : 38
     camera.updateProjectionMatrix()
-    if (mode === 'intro') cameraX = introCenter()
+    stage.wetFloor?.resize(width, height)
     render(0)
   }
   new ResizeObserver(resize).observe(ui.view)
@@ -137,8 +142,40 @@ async function createGame() {
   pendingRender = requestAnimationFrame(frame)
 }
 
-function introCenter() {
-  return player.x - (camera.aspect < .93 ? 2.25 : camera.aspect < 1.35 ? 2.7 : 3.18)
+function updateCamera(dt) {
+  const narrow = camera.aspect < 1.35
+  const portrait = camera.aspect < .93
+  const displayPortrait = camera.aspect < .85
+  const reduced = reducedMotion.matches
+  if (mode === 'intro') introMix = 1
+  else introMix = reduced ? 0 : Math.max(0, introMix - dt * 2.5)
+  const opening = introMix * introMix * (3 - 2 * introMix)
+  const combatCenter = clamp(player.x + (narrow ? .67 : 1.56), narrow ? -8 : -5.7, narrow ? 47 : 45.7)
+  cameraX = lerp(cameraX, combatCenter, 1 - Math.exp(-dt * 5.0))
+  shake = Math.max(0, shake - dt * 2.9)
+  cameraImpact = Math.max(0, cameraImpact - dt * 2.1)
+  const shakeX = reduced ? 0 : Math.sin(clock * 113) * shake
+  const shakeY = reduced ? 0 : Math.cos(clock * 96) * shake * .64
+  const push = reduced ? 0 : cameraImpact * cameraImpact * .95
+  const drift = reduced ? 0 : Math.sin(clock * .83) * .17
+  const closeDistance = displayPortrait ? 5.5 : narrow ? 6.85 : 6.6
+  const titleFocusX = displayPortrait ? .13 : narrow ? 1.55 : 2.5
+  const battleDepth = portrait ? 13.3 : narrow ? 11.82 : 10.8
+  const fov = lerp(portrait ? 43 : narrow ? 40 : 39, displayPortrait ? 43 : 34, opening) - push * 2.8
+  if (camera.fov !== fov) {
+    camera.fov = fov
+    camera.updateProjectionMatrix()
+  }
+  camera.position.set(
+    lerp(cameraX + .39, player.x + .59 + drift, opening) + shakeX,
+    lerp(portrait ? 5.2 : 4.62, displayPortrait ? 2.26 : 2.46, opening) + shakeY,
+    lerp(battleDepth - push, player.z + closeDistance, opening)
+  )
+  camera.lookAt(
+    lerp(cameraX + .05, player.x - titleFocusX, opening),
+    lerp(portrait ? 1.60 : 1.85, displayPortrait ? 1.16 : 1.65, opening),
+    lerp(-.62, player.z, opening)
+  )
 }
 
 function render(dt) {
@@ -148,19 +185,9 @@ function render(dt) {
       if (hitStop > 0) hitStop -= dt
       else updateGame(dt)
     }
-    if (!reducedMotion.matches) rain(dt, cameraX)
   }
-  const narrow = camera.aspect < 1.35
-  const portrait = camera.aspect < .93
-  const center = mode === 'intro' ? introCenter() : clamp(player.x + (narrow ? .85 : 2.15), narrow ? -8 : -5, narrow ? 47 : 44.25)
-  cameraX = lerp(cameraX, center, 1 - Math.exp(-dt * 4.4))
-  shake = Math.max(0, shake - dt * 2.9)
-  const shakeX = reducedMotion.matches ? 0 : Math.sin(clock * 113) * shake
-  const shakeY = reducedMotion.matches ? 0 : Math.cos(clock * 96) * shake * .64
-  const cameraOffset = mode === 'intro' ? .33 : .68
-  const tilt = mode === 'intro' && narrow ? .2 : portrait ? -.44 : 0
-  camera.position.set(cameraX + cameraOffset + shakeX, (narrow ? 5.65 : 5.1) + shakeY, portrait ? 14.6 : narrow ? 12.44 : 13.1)
-  camera.lookAt(cameraX + .05, 2.03 + tilt, -1.17)
+  updateCamera(dt)
+  rain(dt, mode === 'intro' ? player.x : cameraX, !reducedMotion.matches)
   keyLight.position.set(player.x + .85, 3.5, player.z + 3.35)
   stage.gates.forEach(gate => {
     if (gate) gate.userData.stripe.opacity = .31 + Math.sin(clock * 5) * .18
@@ -172,6 +199,7 @@ function render(dt) {
   }
   if (mode !== 'paused') effects.update(dt)
   ui.damage.style.opacity = mode === 'playing' ? Math.min(1, player.flash * 6) : 0
+  stage.wetFloor?.render(scene, camera, reducedMotion.matches ? 0 : clock)
   renderer.render(scene, camera)
 }
 
@@ -186,13 +214,14 @@ function titleScreen() {
   mode = 'intro'
   resetInput()
   resetActor(player, -3.5, .36)
-  cameraX = introCenter()
+  introMix = 1
+  stage.wetFloor?.refresh()
   opponents.forEach((fighters, index) => fighters.forEach((actor, i) => {
     resetActor(actor, actor.spawnX, actor.spawnZ)
     actor.hidden = index !== 0
     if (index === 0) {
-      actor.x = [-.1, 2.8, 5.1][i]
-      actor.z = [-.66, .79, -1.66][i]
+      actor.x = [-5.95, -.5, 3.1][i]
+      actor.z = [-2.7, -1.25, -1.66][i]
     }
   }))
   stage.gates.forEach(gate => { if (gate) gate.visible = true })
@@ -211,13 +240,15 @@ function startGame() {
     actor.hidden = index !== 0
   }))
   stage.gates.forEach(gate => { if (gate) gate.visible = true })
-  score = combo = bestCombo = comboTime = zoneIndex = endDelay = hitStop = shake = 0
+  score = combo = bestCombo = comboTime = zoneIndex = endDelay = hitStop = shake = cameraImpact = 0
+  stage.wetFloor?.refresh()
   unlocked = false
   resetChain()
   ui.intro.hidden = ui.modal.hidden = ui.bossHud.hidden = ui.advance.hidden = true
   ui.hud.hidden = ui.touch.hidden = false
   ui.hud.inert = false
-  cameraX = camera.aspect < 1.35 ? -4.7 : -3.2
+  cameraX = camera.aspect < 1.35 ? -4.2 : -3.4
+  if (reducedMotion.matches) introMix = 0
   audio.play('start')
   announce('战斗开始', 1.15)
   updateHud()
@@ -507,6 +538,7 @@ function strike(actor, target, config, contact) {
   const finisher = config.move === 'kick'
   hitStop = Math.max(hitStop, config.heavy ? .067 : finisher ? .046 : .035)
   shake = Math.max(shake, config.heavy ? .23 : finisher ? .16 : .12)
+  if (!isPlayer && (config.heavy || finisher)) cameraImpact = config.heavy ? 1 : .73
   const impactX = target.x - actor.face * .16
   const boss = target.type === 'boss'
   const impactY = contact ? clamp(contact.y + (boss ? .23 : 0), 1.45, boss ? 2.8 : 2.54) : 1.82

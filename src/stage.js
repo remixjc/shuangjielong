@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { makeWetFloor } from './wet-floor.js'
 
 export const LEFT_EDGE = -11
 export const SECTOR_ENDS = [9, 29, 49]
@@ -80,7 +81,7 @@ function signTexture(title, label, tone) {
   return texture
 }
 
-export function createStage(scene) {
+export function createStage(scene, renderer) {
   const random = randomGenerator(9402)
   const standard = (color, metalness = .22, roughness = .66) => new THREE.MeshStandardMaterial({ color, metalness, roughness })
   const basic = (color, opacity = 1) => new THREE.MeshBasicMaterial({ color, opacity, transparent: opacity < 1, depthWrite: opacity === 1, toneMapped: false })
@@ -91,16 +92,21 @@ export function createStage(scene) {
     rust: standard(0x71483e), purple: standard(0x4d465c), container: standard(0x215564),
     yellow: standard(0xb47b43), paint: standard(0x8b9a96, .07, .84),
     cyan: basic(0x79f4f6), amber: basic(0xffb775), red: basic(0xff6477), violet: basic(0xb3a0ff),
-    cyanDim: basic(0x479c9f, .56), amberDim: basic(0xb37454, .55)
+    cyanDim: basic(0x479c9f, .56), amberDim: basic(0xb37454, .55),
+    blueTube: basic(0x6dbdff), roseTube: basic(0xf272a5)
   }
 
+  const asphalt = asphaltTexture()
+  const floorGeometry = new THREE.PlaneGeometry(118, 36)
   const floor = new THREE.Mesh(
-    new THREE.PlaneGeometry(118, 36),
-    new THREE.MeshStandardMaterial({ map: asphaltTexture(), color: 0x7d8999, metalness: .27, roughness: .54 })
+    floorGeometry,
+    new THREE.MeshStandardMaterial({ map: asphalt, color: 0x838d97, metalness: .32, roughness: .47 })
   )
   floor.rotation.x = -Math.PI / 2
   floor.position.set(19, -.025, -3)
   scene.add(floor)
+  const wetFloor = makeWetFloor(renderer, floorGeometry, asphalt)
+  if (wetFloor) scene.add(wetFloor.object)
 
   const batches = new Map()
   function box(mat, x, y, z, w, h, d, rotation = 0) {
@@ -148,6 +154,19 @@ export function createStage(scene) {
     for (let i = 0; i < 12; i++) {
       reflection(color, x + (random() - .5) * w * 1.9, -3.5 + random() * 7, .25 + random() * 1.4, .035 + random() * .16, .18)
     }
+  }
+
+  for (const [x, warm] of [[-9, false], [1, true], [11, false], [21, true], [31, false], [41, true], [51, false]]) {
+    const color = warm ? 0xff6da6 : 0x4aaeff
+    const tube = warm ? materials.roseTube : materials.blueTube
+    box(materials.black, x, 2.86, -4.46, .27, 5.12, .34)
+    box(tube, x + .075, 3, -4.271, .071, 3.67, .056)
+    box(tube, x + .45, 4.89, -4.271, .81, .058, .056)
+    glowAt(color, x + .12, 3.05, -4.21, 2.43, 5.75, .54)
+    reflection(color, x + .08, -1.85, .82, 6.8, .43)
+    const light = new THREE.PointLight(color, 34, 13, 2)
+    light.position.set(x + .22, 2.62, -3.86)
+    scene.add(light)
   }
 
   const distant = [0x273c52, 0x333c57, 0x3e4764, 0x40516b].map(color => new THREE.MeshBasicMaterial({ color }))
@@ -304,28 +323,48 @@ export function createStage(scene) {
     return group
   })
 
-  return { gates, glow }
+  return { gates, glow, wetFloor }
 }
 
 export function makeRain(scene) {
-  const count = 428
+  const count = 570
   const random = randomGenerator(205)
   const points = new Float32Array(count * 6)
-  const drops = Array.from({ length: count }, () => [random() * 43 - 21.5, random() * 13, random() * 22 - 12, .11 + random() * .29])
+  const drops = Array.from({ length: count }, () => [random() * 43 - 21.5, random() * 13, random() * 24 - 12, .13 + random() * .44])
   const geometry = new THREE.BufferGeometry()
   const attribute = new THREE.BufferAttribute(points, 3).setUsage(THREE.DynamicDrawUsage)
   geometry.setAttribute('position', attribute)
   const mesh = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({
-    color: 0x9acbf2, transparent: true, opacity: .28, depthWrite: false, toneMapped: false
+    color: 0xb4dafa, transparent: true, opacity: .37, depthWrite: false, toneMapped: false
   }))
   mesh.frustumCulled = false
   scene.add(mesh)
-  return (dt, cameraX) => {
+  const splashes = new THREE.InstancedMesh(new THREE.RingGeometry(.89, 1, 14), new THREE.MeshBasicMaterial({
+    color: 0x8ebee3, transparent: true, opacity: .25, depthWrite: false,
+    blending: THREE.AdditiveBlending, toneMapped: false
+  }), 46)
+  splashes.frustumCulled = false
+  splashes.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+  scene.add(splashes)
+  const dropTransform = new THREE.Object3D()
+  dropTransform.rotation.x = -Math.PI / 2
+  const splashTimes = new Float32Array(splashes.count).fill(1)
+  const splashPositions = Array.from({length: splashes.count}, () => [0, 0])
+  let splashIndex = 0
+  return (dt, cameraX, enabled) => {
+    mesh.visible = splashes.visible = enabled
+    if (!enabled) return
     for (let i = 0; i < count; i++) {
       const drop = drops[i]
       drop[1] -= 15 * dt
       drop[0] += 3.1 * dt
-      if (drop[1] < -.15) {
+      if (drop[1] < .04) {
+        if (drop[2] > -4 && drop[2] < 7 && Math.abs(drop[0]) < 12 && i % 6 === 0) {
+          splashTimes[splashIndex] = 0
+          splashPositions[splashIndex][0] = drop[0] + cameraX
+          splashPositions[splashIndex][1] = drop[2]
+          splashIndex = (splashIndex + 1) % splashes.count
+        }
         drop[1] = 11 + random() * 2
         drop[0] = random() * 43 - 21.5
       }
@@ -334,10 +373,19 @@ export function makeRain(scene) {
       points[k] = x + cameraX
       points[k + 1] = y
       points[k + 2] = z
-      points[k + 3] = x + cameraX - len * .22
+      points[k + 3] = x + cameraX - len * .29
       points[k + 4] = y + len
       points[k + 5] = z
     }
     attribute.needsUpdate = true
+    splashTimes.forEach((age, i) => {
+      splashTimes[i] += dt
+      const [x, z] = splashPositions[i]
+      dropTransform.position.set(x, .034, z)
+      dropTransform.scale.setScalar(age < .34 ? .04 + age * .63 : 0)
+      dropTransform.updateMatrix()
+      splashes.setMatrixAt(i, dropTransform.matrix)
+    })
+    splashes.instanceMatrix.needsUpdate = true
   }
 }
