@@ -67,6 +67,8 @@ export function makeEffects(scene, glow) {
     return sprite
   }
   const bursts = Array.from({ length: 7 }, () => ({ sprite: makeGlow(), age: Infinity, life: .32, size: 1 }))
+  const impactLight = new THREE.PointLight(mint, 0, 5.5)
+  scene.add(impactLight)
   const chargeGlow = makeGlow()
   chargeGlow.material.color.setHex(gold)
   const chargeState = { actor: null, elapsed: 0, duration: 0 }
@@ -116,17 +118,23 @@ export function makeEffects(scene, glow) {
     if (ring) ring.mesh.rotation.x = -Math.PI / 2
   }
 
-  function lightSwing(actor, move) {
+  function illuminate(x, y, z, color, strength) {
+    impactLight.position.set(x, y, z + .38)
+    impactLight.color.setHex(color)
+    impactLight.intensity = strength
+  }
+
+  function lightSwing(actor, move, contact) {
     const { x, z, face } = actor
     if (move === 'jab') {
       for (let i = 0; i < 4; i++) {
-        const line = use('flash', x + face * (.78 + i * .17), 1.62 + i * .135, z + .31, i % 2 ? white : mint, .17, .58 - i * .074, .09)
+        const line = use('flash', contact.x + face * (i - 1.25) * .18, contact.y + (i - 1.5) * .11, contact.z + .18, i % 2 ? white : mint, .17, .58 - i * .074, .09)
         if (line) line.speed.x = face * 3.4
       }
       return
     }
     const hook = move === 'hook'
-    const arc = use('slash', x + face * .63, hook ? 1.54 : 1.39, z + .35, lightColors[move], hook ? .26 : .34, hook ? 1.16 : 1.82)
+    const arc = use('slash', (x + contact.x) * .5, contact.y - (hook ? .26 : .1), z + .35, lightColors[move], hook ? .26 : .34, hook ? 1.16 : 1.82)
     if (arc) {
       arc.mesh.rotation.set(hook ? -.1 : -1.11, face * .21, face > 0 ? -.58 : Math.PI + .58)
       arc.speed.set(face * 2.82, hook ? 2.5 : .2, 0)
@@ -148,6 +156,7 @@ export function makeEffects(scene, glow) {
     const flash = use('flash', x, y, z, color, .22, size, move === 'hook' ? size * 1.47 : size * .83)
     if (flash) flash.mesh.rotation.z = face * (move === 'hook' ? .35 : -.22)
     burst(x, y, z, color, size * 2)
+    illuminate(x, y, z, color, move === 'kick' ? 36 : 24)
     sparks(x, y, z, color, move === 'kick' ? 19 : 12, move === 'kick' ? 5.25 : 3.9, face * 1.1)
   }
 
@@ -166,10 +175,10 @@ export function makeEffects(scene, glow) {
     chargeGlow.visible = false
   }
 
-  function heavySwing(actor) {
+  function heavySwing(actor, contact) {
     cancelCharge()
     const { x, z, face } = actor
-    const arc = use('slash', x + face * .7, 1.95, z + .43, gold, .34, 1.69, 2.13)
+    const arc = use('slash', contact.x, contact.y + .21, contact.z + .15, gold, .34, 1.69, 2.13)
     if (arc) {
       arc.mesh.rotation.set(-.08, face * .13, face > 0 ? .59 : Math.PI - .59)
       arc.speed.set(face * 2.9, -2.52, 0)
@@ -184,6 +193,7 @@ export function makeEffects(scene, glow) {
     use('flash', x, y, z, hot, .29, 1.42, 1.68)
     use('flash', x, y - .11, z + .03, gold, .38, .75, 1.97)
     burst(x, y, z, gold, 3.9)
+    illuminate(x, y, z, gold, 74)
     groundRing(x, z, hot, 1.91, .4)
     groundRing(x, z, gold, 2.9, .54)
     sparks(x, y, z, gold, 31, 8.2)
@@ -206,6 +216,7 @@ export function makeEffects(scene, glow) {
   function enemyImpact(x, y, z, heavy) {
     use('flash', x, y, z, red, .25, heavy ? .95 : .61)
     burst(x, y, z, red, heavy ? 2.13 : 1.5)
+    illuminate(x, y, z, red, heavy ? 45 : 26)
     sparks(x, y, z, red, heavy ? 21 : 13, heavy ? 6 : 4)
   }
 
@@ -214,11 +225,13 @@ export function makeEffects(scene, glow) {
   }
 
   function update(dt) {
+    impactLight.intensity *= Math.exp(-dt * 19)
     if (chargeState.actor) {
       chargeState.elapsed += dt
       const t = Math.min(1, chargeState.elapsed / chargeState.duration)
       const actor = chargeState.actor
-      chargeGlow.position.set(actor.x + actor.face * (.39 - t * .65), 2.21 + t * .75, actor.z + .44)
+      chargeGlow.position.copy(actor.rig.strikePoint(actor))
+      chargeGlow.position.z += .14
       chargeGlow.material.opacity = .32 + t * .58
       chargeGlow.scale.setScalar(.72 + t * 1.9)
     }
@@ -261,6 +274,7 @@ export function makeEffects(scene, glow) {
 
   function clear() {
     cancelCharge()
+    impactLight.intensity = 0
     for (const slot of slots) {
       slot.age = Infinity
       slot.mesh.visible = false
@@ -278,6 +292,7 @@ export function makeAudio() {
   let context
   let master
   let enabled = false
+  let impactNoise
   function toggle() {
     if (!context) {
       const Audio = window.AudioContext || window.webkitAudioContext
@@ -286,6 +301,9 @@ export function makeAudio() {
       master = context.createGain()
       master.gain.value = 0
       master.connect(context.destination)
+      impactNoise = context.createBuffer(1, Math.floor(context.sampleRate * .33), context.sampleRate)
+      const noise = impactNoise.getChannelData(0)
+      for (let i = 0; i < noise.length; i++) noise[i] = Math.random() * 2 - 1
       const buffer = context.createBuffer(1, context.sampleRate * 2, context.sampleRate)
       const data = buffer.getChannelData(0)
       let low = 0
@@ -307,6 +325,27 @@ export function makeAudio() {
     return enabled
   }
 
+  function playImpactNoise(kind, time) {
+    const spec = {
+      jab: [1300, .065, .15], hook: [900, .082, .18], kick: [630, .12, .28],
+      slam: [280, .2, .52], hurt: [550, .115, .22]
+    }[kind]
+    if (!spec) return
+    const [cutoff, duration, volume] = spec
+    const noise = context.createBufferSource()
+    const filter = context.createBiquadFilter()
+    const level = context.createGain()
+    noise.buffer = impactNoise
+    filter.type = 'lowpass'
+    filter.frequency.setValueAtTime(cutoff, time)
+    filter.frequency.exponentialRampToValueAtTime(cutoff * .4, time + duration)
+    level.gain.setValueAtTime(volume, time)
+    level.gain.exponentialRampToValueAtTime(.0001, time + duration)
+    noise.connect(filter).connect(level).connect(master)
+    noise.start(time)
+    noise.stop(time + duration)
+  }
+
   function play(kind) {
     if (!enabled) return
     const spec = {
@@ -316,7 +355,7 @@ export function makeAudio() {
       kick: ['triangle', 201, 46, .189, .29],
       charge: ['sine', 91, 245, .24, .18],
       heavyMiss: ['sawtooth', 133, 39, .24, .16],
-      slam: ['square', 86, 27, .31, .29],
+      slam: ['sine', 89, 29, .31, .35],
       hurt: ['triangle', 163, 46, .22, .31],
       dodge: ['sine', 224, 56, .15, .13],
       clear: ['triangle', 392, 592, .36, .18],
@@ -326,6 +365,7 @@ export function makeAudio() {
     if (!spec) return
     const [type, start, end, duration, level] = spec
     const time = context.currentTime
+    playImpactNoise(kind, time)
     const wave = context.createOscillator()
     const envelope = context.createGain()
     const filter = context.createBiquadFilter()

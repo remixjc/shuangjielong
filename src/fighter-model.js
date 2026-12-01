@@ -11,10 +11,10 @@ const oval = new THREE.SphereGeometry(.5, 16, 12)
 const ramp = new THREE.DataTexture(new Uint8Array([24, 75, 148, 231]), 4, 1, THREE.RedFormat)
 ramp.minFilter = ramp.magFilter = THREE.NearestFilter
 ramp.needsUpdate = true
-const ink = new THREE.MeshBasicMaterial({ color: 0x111420, side: THREE.BackSide })
+const ink = new THREE.MeshBasicMaterial({ name: 'Outline', color: 0x111420, side: THREE.BackSide })
 
 const wardrobes = {
-  player: { jacket: 0x268f8c, lining: 0x19454b, accent: 0x96f2d7, pants: 0x344051, boots: 0x202c37, skin: 0xd99570, hair: 0x211e22, shine: 0x403234, iris: 0x4c2f28, arms: 'bare', build: 1, size: 1 },
+  player: { jacket: 0x26716d, lining: 0x1b3543, accent: 0x9ddbd0, pants: 0x313d4a, boots: 0x1c2631, skin: 0xe0a17c, hair: 0x221d23, shine: 0x49363a, iris: 0x4c2f28, arms: 'bare', build: 1, size: 1 },
   raider: { jacket: 0x94334e, lining: 0x4e263a, accent: 0xd98689, pants: 0x382e40, boots: 0x282334, skin: 0xad6951, hair: 0x282332, shine: 0x624655, iris: 0x7e3a38, arms: 'rolled', build: .96, size: 1 },
   striker: { jacket: 0x644ba1, lining: 0x403061, accent: 0xbda9f4, pants: 0x313043, boots: 0x25243e, skin: 0xe3a388, hair: 0x332d49, shine: 0x6d5387, iris: 0x653b81, arms: 'sleeves', build: .86, size: .96 },
   bruiser: { jacket: 0xa6603d, lining: 0x704535, accent: 0xe9a46a, pants: 0x473e4a, boots: 0x35292d, skin: 0xaa6749, hair: 0x332724, shine: 0x653d38, iris: 0x733e29, arms: 'bare', build: 1.23, size: 1.1 },
@@ -103,6 +103,8 @@ const fist = loft([
   [-.525,.058,.066,.047,.042],[-.502,.095,.09,.075,.035],[-.442,.097,.097,.084,.019],
   [-.382,.075,.079,.071,.003],[-.354,.067,.076,.063]
 ], .65, 12)
+const heroSkirt = loft([[-.39,.142,.045,.052],[-.32,.172,.061,.064],[-.18,.158,.071,.077],[.065,.13,.079,.078]], .72)
+const heroRibbing = loft([[-.404,.078,.084,.072],[-.32,.086,.095,.091],[-.246,.102,.114,.111],[-.18,.109,.115,.111]], .87)
 const coatTail = loft([[-.65,.111,.052,.071],[-.566,.16,.061,.073],[-.21,.148,.069,.08],[.086,.135,.076,.08]], .52)
 const headShape = loft([
   [.041,.054,.14,.057,.038], [.067,.101,.175,.105,.028], [.111,.146,.181,.151,.017],
@@ -321,35 +323,50 @@ export function buildFighterModel(type) {
   const isPlayer = type === 'player'
   const isBoss = type === 'boss'
   const bare = style.arms === 'bare'
-  const cloth = color => new THREE.MeshToonMaterial({ color, gradientMap: ramp })
-  const dark = new THREE.MeshBasicMaterial({ color: 0x27212b })
-  const eyeWhite = new THREE.MeshBasicMaterial({ color: 0xe7d1c6 })
-  const iris = new THREE.MeshBasicMaterial({ color: style.iris })
-  const scar = new THREE.MeshBasicMaterial({ color: 0x87544d })
-  const accent = cloth(style.accent)
-  const jacket = cloth(style.jacket)
-  const lining = cloth(style.lining)
-  const pants = cloth(style.pants)
-  const boots = cloth(style.boots)
-  const skin = cloth(style.skin)
-  const hair = cloth(style.hair)
-  const shine = cloth(style.shine)
-  const wraps = cloth(isPlayer ? 0xc5bdb1 : style.accent)
-  const sole = cloth(isPlayer ? 0x969ca2 : 0x625d6a)
+  const cloth = (color, name) => new THREE.MeshToonMaterial({ color, name, gradientMap: ramp })
+  const dark = new THREE.MeshBasicMaterial({ name: 'Brow', color: 0x27212b })
+  const eyeWhite = new THREE.MeshBasicMaterial({ name: 'EyeWhite', color: 0xe7d1c6 })
+  const iris = new THREE.MeshBasicMaterial({ name: 'Iris', color: style.iris })
+  const scar = new THREE.MeshBasicMaterial({ name: 'LipShade', color: 0x87544d })
+  const accent = cloth(style.accent, 'Jade')
+  const jacket = cloth(style.jacket, 'Jacket')
+  const lining = cloth(style.lining, 'Lining')
+  const pants = cloth(style.pants, 'Trousers')
+  const boots = cloth(style.boots, 'Leather')
+  const skin = cloth(style.skin, 'Skin')
+  const hair = cloth(style.hair, 'Hair')
+  const shine = cloth(style.shine, 'HairSheen')
+  const wraps = cloth(isPlayer ? 0xdfcdb1 : style.accent, 'Wraps')
+  const sole = cloth(isPlayer ? 0x969ca2 : 0x625d6a, 'Soles')
+  const brass = isPlayer ? cloth(0xdab278, 'Brass') : accent
+  const sash = isPlayer ? cloth(0xbd4c42, 'Sash') : lining
   const root = new THREE.Group()
+  root.name = isPlayer ? 'Hero' : type
   const hips = joint(root, 0, 1.65)
   const chest = joint(hips, 0, 0)
+  hips.name = 'Pelvis'
+  chest.name = 'Spine'
   const arms = []
   const legs = []
   const loose = []
 
   part(hips, pelvis, pants, [0, -.04, 0], [build, 1, 1], 0, .014)
-  part(hips, pelvis, boots, [0, .072, .016], [build * 1.026, .23, 1.06], 0, .007)
-  part(hips, softBox, accent, [.067, .087, .23], [.146, .081, .041], -.09)
+  part(hips, pelvis, isPlayer ? sash : boots, [0, .072, .016], [build * 1.026, isPlayer ? .46 : .23, 1.06], 0, .007)
+  part(hips, softBox, brass, [.067, .087, .23], [.146, .081, .041], -.09)
   part(hips, softBox, dark, [.066, .09, .253], [.086, .041, .012], -.08)
 
   part(chest, vest, jacket, origin, [build, 1, 1], 0, .016)
   part(chest, vestOpening, boots, origin, [build, 1, 1])
+  if (isPlayer) {
+    line(chest, brass, [-.151,.583,.238],[.081,.376,.226], .026, .017)
+    line(chest, sash, [-.159,.558,.241],[.07,.35,.229], .043, .02)
+    line(chest, brass, [.259,.645,.225],[.304,.667,.218], .023)
+    line(chest, brass, [.269,.597,.231],[.314,.619,.222], .023)
+    line(chest, accent, [-.13,.736,-.212],[0,.616,-.237], .039)
+    line(chest, accent, [.13,.736,-.212],[0,.616,-.237], .039)
+    line(chest, sash, [-.088,.642,-.232],[0,.56,-.246], .028)
+    line(chest, sash, [.088,.642,-.232],[0,.56,-.246], .028)
+  }
   for (const side of [-1, 1]) {
     const x = side * build
     const opening = [[.107,.148], [.116,.36], [.146,.52], [.19,.68], [.176,.79], [.119,.851]]
@@ -358,11 +375,18 @@ export function buildFighterModel(type) {
         const relativeX = width * side + .013
         return [relativeX * build, y, vestDepth(relativeX, y) + .014]
       })
-      line(chest, accent, first, last, isPlayer ? .028 : .02, .016)
+      line(chest, brass, first, last, isPlayer ? .028 : .02, .016)
     }
     line(chest, lining, [.285*x,.29,.171], [.183*x,.386,.215], .043)
     line(chest, boots, [.235*x,.373,.207], [.28*x,.377,.18], .021)
     line(chest, accent, [.277*x,.13,.175], [.305*x,.212,.167], .024)
+    if (isPlayer) {
+      const skirt = joint(hips, .207 * side, .054, -.043)
+      skirt.name = side < 0 ? 'Skirt_L' : 'Skirt_R'
+      part(skirt, heroSkirt, jacket, [.042 * side, 0, 0], unit, .125 * side, .008)
+      line(skirt, brass, [.08 * side,-.361,.045],[.15 * side,-.298,.046], .025)
+      loose.push(skirt)
+    }
     if (isBoss || type === 'striker') {
       const tail = joint(chest, .25*x, .094, -.085)
       part(tail, coatTail, jacket, [.048*side, 0, 0], unit, side*.115, .011)
@@ -372,22 +396,30 @@ export function buildFighterModel(type) {
 
     const arm = joint(chest, .431*x, .749, -.009)
     const elbow = joint(arm, 0, -.447, 0)
+    const suffix = side < 0 ? '_L' : '_R'
+    arm.name = 'UpperArm' + suffix
+    elbow.name = 'Forearm' + suffix
     const armWidth = bare ? 1.035 : 1.08
     arms.push({ arm, elbow })
     part(arm, bare ? bicep : sleeve, bare ? skin : jacket, origin, [armWidth * build, 1, build], 0, .013)
     if (bare) {
       part(arm, oval, jacket, [.009*side,.037,-.023], [.243*build,.16,.249], side*.18, .008)
       line(arm, accent, [.055*side,.073,.098], [.096*side,-.051,.105], .025)
-      if (!isPlayer) part(arm, softBox, lining, [.01*side,-.193,.004], [.239*build,.078,.25], side*.09)
+      if (isPlayer) {
+        part(arm, oval, lining, [.058*side,.035,.018], [.22,.171,.267], side*.23)
+        line(arm, brass, [.094*side,.09,.12],[.144*side,-.02,.107], .027)
+      } else part(arm, softBox, lining, [.01*side,-.193,.004], [.239*build,.078,.25], side*.09)
     } else {
       const cuff = style.arms === 'rolled'
       part(arm, softBox, lining, [.007*side,cuff ? -.331 : -.22,.006], [.237*build,.085,.234], side*.1, .006)
       line(arm, accent, [.061*side,.031,.123], [.08*side,-.204,.108], .019)
     }
     part(elbow, forearm, style.arms === 'sleeves' ? jacket : skin, origin, [build, 1, build], 0, .011)
-    part(elbow, softBox, style.arms === 'sleeves' ? lining : wraps, [0,-.304,.004], [.172*build,.169,.17*build], .02*side)
+    if (isPlayer) part(elbow, heroRibbing, wraps, origin, unit, 0, .008)
+    else part(elbow, softBox, style.arms === 'sleeves' ? lining : wraps, [0,-.304,.004], [.172*build,.169,.17*build], .02*side)
     for (let i = 0; i < 3; i++) {
-      line(elbow, isPlayer ? sole : accent, [-.075,-.245-i*.043,.088*build], [.075,-.264-i*.043,.091*build], .011)
+      const depth = isPlayer ? .113 - i * .01 : .091 * build
+      line(elbow, isPlayer ? lining : accent, [-.072,-.245-i*.043,depth], [.072,-.264-i*.043,depth], .013)
     }
     part(elbow, fist, boots, origin, [build, 1, build], -.04*side, .009)
     part(elbow, oval, lining, [0,-.467,.118*build], [.158*build,.079,.048], -.05*side)
@@ -397,6 +429,9 @@ export function buildFighterModel(type) {
     const hip = joint(hips, .165*x, -.049, 0)
     const knee = joint(hip, 0, -.71, 0)
     const foot = joint(knee, 0, -.725, 0)
+    hip.name = 'Thigh' + suffix
+    knee.name = 'Shin' + suffix
+    foot.name = 'Foot' + suffix
     legs.push({ hip, knee, foot })
     part(hip, thigh, pants, origin, [build, 1, build], 0, .013)
     part(hip, softBox, lining, [.10*side,-.305,.03], [.097,.302,.224], side*.075, .007)
@@ -416,13 +451,14 @@ export function buildFighterModel(type) {
   }
 
   const head = joint(chest, 0, .884, .012)
+  head.name = 'Head'
   part(head, oval, skin, [0,.029,.022], [.224,.282,.222], 0, .009)
   part(head, isPlayer ? playerHeadShape : headShape, skin, origin, unit, 0, .013)
   part(head, isPlayer ? playerCap : cap, hair, origin, unit, 0, .01)
   if (isPlayer) {
     part(head, oval, skin, [.001,.252,.192], [.053,.111,.071], -.045)
     part(head, oval, skin, [.002,.219,.216], [.074,.046,.058], -.03)
-    part(head, smile, cloth(0xcc8273), origin, unit)
+    part(head, smile, cloth(0xcc8273, 'Lips'), origin, unit)
     part(head, smileInterior, scar, origin, unit)
     part(head, smileHighlight, eyeWhite, origin, unit)
   } else {
@@ -460,15 +496,17 @@ export function buildFighterModel(type) {
 
   if (isPlayer) {
     const tie = joint(head, -.006,.301,-.2)
+    tie.name = 'HairTie'
     part(tie, oval, hair, origin, [.151,.153,.148])
     part(tie, playerTail, hair, origin, unit)
     loose.push(tie)
     part(head, oval, lining, [0,.061,-.01], [.264,.126,.231], -.1, .008)
-    const knot = joint(chest, -.135,.831,-.113)
-    part(knot, oval, jacket, origin, [.16,.104,.129], -.36)
-    const ribbon = joint(knot, -.033, 0, -.056)
-    part(ribbon, lock([[0,0,0],[-.25,-.03,-.21],[-.425,-.34,-.339]], .09), accent, origin, unit)
-    part(ribbon, lock([[.015,-.047,-.013],[-.158,-.123,-.218],[-.261,-.39,-.337]], .067), jacket, origin, unit)
+    const knot = joint(hips, -.231,.082,-.117)
+    part(knot, oval, sash, origin, [.213,.151,.145], -.27)
+    const ribbon = joint(knot, -.037, .02, -.067)
+    ribbon.name = 'Sash'
+    part(ribbon, lock([[0,0,0],[-.333,.12,-.295],[-.618,-.24,-.409]], .115), sash, origin, unit)
+    part(ribbon, lock([[.027,-.053,-.013],[-.186,.056,-.30],[-.436,-.36,-.453]], .089), brass, origin, unit)
     loose.push(ribbon)
   }
   if (type === 'striker') {
@@ -478,6 +516,10 @@ export function buildFighterModel(type) {
     loose.push(tail)
   }
 
+  if (isPlayer) {
+    // Order matches the motion accents for hair, sash and the two jacket panels.
+    loose.unshift(...loose.splice(2))
+  }
   batchParts(root)
   return { root, hips, chest, head, arms, legs, loose, size, hitMaterials: [jacket, accent, skin, pants] }
 }

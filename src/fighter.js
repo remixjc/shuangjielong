@@ -6,6 +6,8 @@ shadowShape.rotateX(-Math.PI / 2)
 const { clamp, lerp, smoothstep } = THREE.MathUtils
 const bootEnds = [-.118, .23]
 const bootPoint = new THREE.Vector3()
+const fistLocal = new THREE.Vector3(0, -.478, .06)
+const heelLocal = new THREE.Vector3(0, -.07, .18)
 
 const guards = {
   player: { span: .195, leadKnee: .6, rearKnee: .32, hand: -.84, center: .085 },
@@ -106,8 +108,7 @@ function groundHeight(root, hips, legs) {
   return low
 }
 
-export function makeFighter(scene, glow, type) {
-  const rig = buildFighterModel(type)
+export function makeFighter(scene, glow, type, rig = buildFighterModel(type)) {
   const { root, hips, chest, head, arms, legs, loose, size, hitMaterials } = rig
   root.rotation.order = 'YXZ'
   scene.add(root)
@@ -205,6 +206,7 @@ export function makeFighter(scene, glow, type) {
       const rhythm = Math.sin(clock * 5.4 + actor.phase + i * .8)
       fabric.rotation.set(.06 + rhythm * .11 + running * .49, face * (.18 + wave * .52), -face * (rhythm * .13 + running * .34))
     })
+    if (!actor.dodge && !actor.stun && !actor.dead) rig.applyClips?.(actor, clock, running, portrait)
     root.rotation.x = lean
     root.rotation.y = portrait ? yaw : lerp(root.rotation.y, yaw, 1 - Math.exp(-24 * dt))
     root.rotation.z = roll
@@ -223,5 +225,12 @@ export function makeFighter(scene, glow, type) {
     }
   }
 
-  return { pose }
+  function strikePoint(actor) {
+    const leading = actor.face > 0 ? 0 : 1
+    const { config } = actor.attack
+    if (config.move === 'kick') return legs[leading].foot.localToWorld(heelLocal.clone())
+    return arms[config.heavy ? leading : actor.swing].elbow.localToWorld(fistLocal.clone())
+  }
+
+  return { pose, strikePoint }
 }

@@ -25,6 +25,20 @@ npm run dev
 
 `npm run build` 生成静态产物 `dist/`，`npm run preview` 在本地预览构建结果。
 
-场景与骨骼式角色由 Three.js 几何体生成，音效由 Web Audio 合成。支持 WebGL 2 的现代浏览器可直接运行。页面使用 SIL Open Font License 授权的 Barlow Condensed 字体。
+场景和敌人由 Three.js 几何体生成，主角使用带骨骼与动作的 Blender GLB 资产。音效由 Web Audio 合成。支持 WebGL 2 的现代浏览器可直接运行。页面使用 SIL Open Font License 授权的 Barlow Condensed 字体。
 
 视觉、控制和响应式布局见[设计规范](docs/design-spec.md)。推送到 `main` 后，GitHub Actions 构建并发布到 GitHub Pages。
+
+## 编辑主角
+
+[Blender 源文件](art/hero.blend)中包含蒙皮网格、骨骼，以及按朝向划分的待机、跑动和攻击动作。若直接在 Blender 修改，用 glTF 2.0 的 NLA Tracks 模式重新导出 GLB，并保留骨骼、材质和动作名称。
+
+要由仓库里的网格和动作代码重新生成资产，使用本地 Blender 5.2 和 glTF Transform CLI：
+
+```sh
+hero_tmp="$(mktemp -d)"
+node scripts/hero-source.mjs "$hero_tmp/hero.json"
+blender -b --python-exit-code 1 --python scripts/build-hero.py -- "$hero_tmp/hero.json" art/hero.blend "$hero_tmp/hero.glb"
+gltf-transform resample "$hero_tmp/hero.glb" "$hero_tmp/hero-resampled.glb"
+gltf-transform meshopt "$hero_tmp/hero-resampled.glb" src/assets/hero.glb --level medium
+```

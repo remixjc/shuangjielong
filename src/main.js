@@ -1,6 +1,8 @@
 import * as THREE from 'three'
 import { makeAudio, makeEffects } from './effects.js'
 import { makeFighter } from './fighter.js'
+import { loadHero } from './hero.js'
+import { heavy, lightChain } from './moves.js'
 import { BACK_LANE, createStage, FRONT_LANE, LEFT_EDGE, makeRain, SECTOR_ENDS } from './stage.js'
 import '@fontsource/barlow-condensed/latin-700.css'
 import '@fontsource/barlow-condensed/latin-800.css'
@@ -29,12 +31,6 @@ const zones = [
   { name: '货运通道', opponents: [['raider', 14, .25], ['bruiser', 17.5, -1.1], ['striker', 21.6, 1.66], ['raider', 25, -1.72]] },
   { name: '末端装卸台', opponents: [['striker', 35, -.65], ['boss', 41, .18], ['raider', 44, 1.42]] }
 ]
-const lightChain = [
-  { move: 'jab', windup: .09, duration: .26, range: 2.2, lane: 1.16, damage: 12, knockback: .75, stun: .29 },
-  { move: 'hook', windup: .12, duration: .31, range: 2.43, lane: 1.26, damage: 15, knockback: .95, stun: .34 },
-  { move: 'kick', windup: .17, duration: .43, range: 2.76, lane: 1.44, damage: 21, knockback: 2.76, stun: .43 }
-]
-const heavy = { move: 'slam', windup: .28, duration: .72, range: 3.02, lane: 1.66, damage: 32, knockback: 3.2, stun: .48, heavy: true }
 const audio = makeAudio()
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 
@@ -66,8 +62,8 @@ let lightStep = 0
 let chainTime = 0
 let pendingRender = 0
 
-function makeActor(type, x, z, phase) {
-  const actor = { type, rig: makeFighter(scene, stage.glow, type), phase }
+function makeActor(type, x, z, phase, model) {
+  const actor = { type, rig: makeFighter(scene, stage.glow, type, model), phase }
   resetActor(actor, x, z)
   return actor
 }
@@ -82,11 +78,11 @@ function resetActor(actor, x, z) {
   })
 }
 
-function createGame() {
+async function createGame() {
   renderer = new THREE.WebGLRenderer({ canvas: ui.view, antialias: true, powerPreference: 'high-performance' })
   renderer.setPixelRatio(Math.min(devicePixelRatio, matchMedia('(pointer: coarse)').matches ? 1.4 : 1.7))
   renderer.toneMapping = THREE.ACESFilmicToneMapping
-  renderer.toneMappingExposure = 1.23
+  renderer.toneMappingExposure = 1.16
   scene = new THREE.Scene()
   scene.background = new THREE.Color(0x202b41)
   scene.fog = new THREE.FogExp2(0x293449, .029)
@@ -96,20 +92,24 @@ function createGame() {
   const moon = new THREE.DirectionalLight(0x91bfff, 2.02)
   moon.position.set(-4, 9, -5)
   scene.add(moon)
-  const rim = new THREE.DirectionalLight(0x64fff0, 1.38)
+  const rim = new THREE.DirectionalLight(0x78e9ff, 1.52)
   rim.position.set(7, 3.6, -2.4)
   scene.add(rim)
-  const fill = new THREE.DirectionalLight(0xfbb08c, .62)
+  const fill = new THREE.DirectionalLight(0xffc2a4, .88)
   fill.position.set(5, 3, 7)
   scene.add(fill)
-  keyLight = new THREE.PointLight(0x6be7f7, 27, 12, 2)
+  keyLight = new THREE.PointLight(0x86e4fa, 25, 12, 2)
   keyLight.position.set(-2, 3.5, 3.5)
   scene.add(keyLight)
 
+  const hero = await loadHero().catch(error => {
+    console.warn('Using the built-in hero after asset loading failed.', error)
+  })
+  if (renderer.getContext().isContextLost()) return
   stage = createStage(scene)
   rain = makeRain(scene)
   effects = makeEffects(scene, stage.glow)
-  player = makeActor('player', -3.5, .25, .9)
+  player = makeActor('player', -3.5, .25, .9, hero)
   opponents = zones.map(zone => zone.opponents.map(([type, x, z], i) => makeActor(type, x, z, 1.2 + i * 1.84)))
   const resize = () => {
     const width = ui.view.clientWidth
@@ -149,7 +149,6 @@ function render(dt) {
       else updateGame(dt)
     }
     if (!reducedMotion.matches) rain(dt, cameraX)
-    effects.update(dt)
   }
   const narrow = camera.aspect < 1.35
   const portrait = camera.aspect < .93
@@ -162,7 +161,7 @@ function render(dt) {
   const tilt = mode === 'intro' && narrow ? .2 : portrait ? -.44 : 0
   camera.position.set(cameraX + cameraOffset + shakeX, (narrow ? 5.65 : 5.1) + shakeY, portrait ? 14.6 : narrow ? 12.44 : 13.1)
   camera.lookAt(cameraX + .05, 2.03 + tilt, -1.17)
-  keyLight.position.x = player.x + .85
+  keyLight.position.set(player.x + .85, 3.5, player.z + 3.35)
   stage.gates.forEach(gate => {
     if (gate) gate.userData.stripe.opacity = .31 + Math.sin(clock * 5) * .18
   })
@@ -171,6 +170,7 @@ function render(dt) {
   for (const fighters of opponents) {
     for (const actor of fighters) poseFighter(actor, dt)
   }
+  if (mode !== 'paused') effects.update(dt)
   ui.damage.style.opacity = mode === 'playing' ? Math.min(1, player.flash * 6) : 0
   renderer.render(scene, camera)
 }
@@ -452,9 +452,16 @@ function advanceAttack(actor, targets, dt) {
   if (!attack.fired && attack.elapsed >= config.windup) {
     attack.fired = true
     const isPlayer = actor === player
+    let contact
     if (isPlayer) {
-      if (config.heavy) effects.heavySwing(actor)
-      else effects.lightSwing(actor, config.move)
+      // Evaluate the exported contact pose before producing particles or scoring the hit.
+      const elapsed = attack.elapsed
+      attack.elapsed = config.windup
+      actor.rig.pose(actor, clock, 0)
+      contact = actor.rig.strikePoint(actor)
+      if (config.heavy) effects.heavySwing(actor, contact)
+      else effects.lightSwing(actor, config.move, contact)
+      attack.elapsed = elapsed
     } else effects.enemySwing(actor, config.heavy)
     let touched = false
     for (const target of targets) {
@@ -462,16 +469,19 @@ function advanceAttack(actor, targets, dt) {
       const x = (target.x - actor.x) * actor.face
       const z = Math.abs(target.z - actor.z)
       if (x < (config.heavy ? -.81 : -.42) || x > config.range || z > config.lane) continue
-      strike(actor, target, config)
+      strike(actor, target, config, contact)
       touched = true
     }
-    if (isPlayer) audio.play(touched ? config.move : config.heavy ? 'heavyMiss' : 'swing')
+    if (isPlayer) {
+      if (touched) attack.elapsed = config.windup
+      audio.play(touched ? config.move : config.heavy ? 'heavyMiss' : 'swing')
+    }
     else audio.play(touched ? 'hurt' : 'swing')
   }
   if (attack.elapsed >= config.duration) actor.attack = null
 }
 
-function strike(actor, target, config) {
+function strike(actor, target, config, contact) {
   const isPlayer = target === player
   target.hp = Math.max(0, target.hp - config.damage)
   target.flash = config.heavy ? .19 : .13
@@ -498,8 +508,9 @@ function strike(actor, target, config) {
   hitStop = Math.max(hitStop, config.heavy ? .067 : finisher ? .046 : .035)
   shake = Math.max(shake, config.heavy ? .23 : finisher ? .16 : .12)
   const impactX = target.x - actor.face * .16
-  const impactY = target.type === 'boss' ? 2.45 : 1.82
-  const impactZ = target.z + .25
+  const boss = target.type === 'boss'
+  const impactY = contact ? clamp(contact.y + (boss ? .23 : 0), 1.45, boss ? 2.8 : 2.54) : 1.82
+  const impactZ = target.z + .28
   if (isPlayer) effects.enemyImpact(impactX, impactY, impactZ, config.heavy)
   else if (config.heavy) effects.heavyImpact(impactX, impactY, impactZ)
   else effects.lightImpact(impactX, impactY, impactZ, config.move, actor.face)
@@ -528,6 +539,7 @@ function queueAction(code) {
 
 function showModal(next) {
   mode = next
+  if (mode !== 'paused') effects.cancelCharge()
   resetInput()
   ui.touch.hidden = true
   ui.hud.inert = true
@@ -677,18 +689,17 @@ for (const button of ui.touch.querySelectorAll('button')) {
   })
 }
 
-try {
-  createGame()
-  ui.view.addEventListener('webglcontextlost', event => {
-    event.preventDefault()
-    cancelAnimationFrame(pendingRender)
-    if (mode === 'playing') togglePause()
-    ui.loadError.textContent = '3D 画面已中断，请重新加载页面。'
-    ui.loadError.hidden = false
-    ui.start.disabled = true
-    ui.modalAction.disabled = true
-  })
-} catch (error) {
+ui.view.addEventListener('webglcontextlost', event => {
+  event.preventDefault()
+  cancelAnimationFrame(pendingRender)
+  if (mode === 'playing') togglePause()
+  ui.loadError.textContent = '3D 画面已中断，请重新加载页面。'
+  ui.loadError.hidden = false
+  ui.start.disabled = true
+  ui.modalAction.disabled = true
+})
+
+createGame().catch(error => {
   console.error(error)
   ui.loadError.hidden = false
-}
+})
